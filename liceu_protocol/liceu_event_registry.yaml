@@ -41,8 +41,20 @@ events:
     transport:
       canonical_publish: http
       asynchronous_propagation: nats_jetstream
-    implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
-    conformance_tests: []
+    implementation_status: IMPLEMENTED
+    conformance_tests:
+    - forma: LABORATORIO
+      repo: Archimedes-ImobTech-LICEU-6.0-
+      producer_sha: 854e08271e69150bca4db7a818fffaf5170d2baf
+      test: infra/laboratorio/prova_cc50_conformance_elo1.py (C1..C4 e M)
+      passed_at: '2026-11-29'
+      contra: PRODUTOR_REAL
+      recibo_repo: LICEU_6.0_CONSTRUTORA_VIRTUAL
+      recibo_commit: 4eb07a711a8476bc434aac9b6394966bb07ab2fc
+      recibo_path: infra/laboratorio/prova-cc50-conformance-elo1.json
+      recibo_sha256: 2f1c3dde213f243558ba9ca7b2ee257ee8d906e5070928138342bd8cce339526
+      limite: 'recibo de laboratorio (decisao do titular, 2026-11-29): prova a origem e a integridade do
+        arquivo, nao a execucao verificavel por terceiro. CORE no kit 0.31.0, produtores no 0.32.0.'
     posicao_na_cadeia: 1
     contract_lifecycle: DECLARED
   cefeida.evidence.published:
