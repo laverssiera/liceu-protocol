@@ -57,7 +57,7 @@ import datetime
 
 import yaml
 
-CHECKER_VERSION = "1.6.1"
+CHECKER_VERSION = "1.9.0"
 
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 PRODUCER_ID = re.compile(r"^liceu\.[a-z][a-z0-9-]*$")
@@ -261,6 +261,54 @@ def _r0h_falhas(inst) -> list:
             falhas.append(
                 "VOTO_NO_LOG_DE_CONSENSO.permitido nao e booleano: permissao "
                 "ambigua nao e permissao")
+    return falhas
+
+
+# R0I — IMPLEMENTED SO COM CONFORMANCE TEST CONTRA PRODUTOR REAL (CC-41/CC-50).
+#
+# A regra do proprio Contract Registry (meta.regra) diz que "a promocao para
+# implementado exige conformance test passando contra produtor real". Ate
+# 2026-11-29 nada a lia: o campo implementation_status aceitava IMPLEMENTED
+# com conformance_tests: [] -- a regra era prosa num campo de texto. Esta
+# guarda confere a FORMA do recibo, que e o que um verificador offline pode
+# conferir: quem rodou (repo e sha do produtor), onde (run e job da CI), o
+# que (o teste) e contra o que (PRODUTOR_REAL, nunca fixture nem duble). Que o
+# run EXISTA e tenha passado se confere fora daqui, contra a API -- e isso e
+# declarado em vez de fingido.
+STATUS_DE_IMPLEMENTACAO = {
+    "DECLARED_BUT_NOT_IMPLEMENTED", "IMPLEMENTED", "DECLARED_WRONG_OWNER",
+    "NAO_INICIADA", "EMITIDO_COMO_AUDITORIA_NAO_COMO_FATO",
+}
+RECIBO_DE_CONFORMANCE = ("repo", "producer_sha", "run_id", "job_id", "test", "passed_at", "contra")
+
+
+def _rimpl_falhas(ev: str, e: dict) -> list:
+    """O que falta para o evento sustentar o implementation_status que declara."""
+    st = e.get("implementation_status")
+    if st not in STATUS_DE_IMPLEMENTACAO:
+        return [f"{ev}: implementation_status {st!r} fora do vocabulario {sorted(STATUS_DE_IMPLEMENTACAO)}"]
+    if st != "IMPLEMENTED":
+        return []
+    testes = e.get("conformance_tests")
+    if not isinstance(testes, list) or not testes:
+        return [f"{ev}: IMPLEMENTED sem conformance_tests -- a promocao exige conformance test "
+                f"passando contra produtor real (meta.regra do Contract Registry)"]
+    falhas = []
+    for i, t in enumerate(testes):
+        if not isinstance(t, dict):
+            falhas.append(f"{ev}: conformance_tests[{i}] nao e um recibo")
+            continue
+        faltam = [k for k in RECIBO_DE_CONFORMANCE if not str(t.get(k) or "").strip()]
+        if faltam:
+            falhas.append(f"{ev}: conformance_tests[{i}] sem {faltam}")
+            continue
+        if t["contra"] != "PRODUTOR_REAL":
+            falhas.append(f"{ev}: conformance_tests[{i}] contra {t['contra']!r} -- so PRODUTOR_REAL promove")
+        if not re.fullmatch(r"[0-9a-f]{40}", str(t["producer_sha"])):
+            falhas.append(f"{ev}: conformance_tests[{i}].producer_sha nao e sha completo de 40 hex")
+        for k in ("run_id", "job_id"):
+            if not re.fullmatch(r"[0-9]+", str(t[k])):
+                falhas.append(f"{ev}: conformance_tests[{i}].{k} nao e id numerico de execucao")
     return falhas
 
 
@@ -591,6 +639,19 @@ def verificar(const, prod_reg, contract_reg, event_reg, ledger, hashes) -> Resul
     if not prob:
         r.ok("R05/R06", f"{len(eventos)} eventos com contract_id e version resolvidos")
 
+    # R0I — IMPLEMENTED so com conformance test contra produtor real
+    falhas_impl = [f for ev, e in eventos.items() for f in _rimpl_falhas(ev, e)]
+    for f in falhas_impl:
+        r.add("R0I", ERRO, f)
+    if not falhas_impl:
+        impl = [ev for ev, e in eventos.items() if e.get("implementation_status") == "IMPLEMENTED"]
+        if impl:
+            r.ok("R0I", f"{len(impl)} de {len(eventos)} eventos IMPLEMENTED, todos com recibo de "
+                        f"conformance contra produtor real (forma conferida; run nao consultado aqui)")
+        else:
+            r.ok("R0I", f"0 de {len(eventos)} eventos IMPLEMENTED: nenhum recibo a conferir "
+                        f"(vocabulario de implementation_status conferido nos {len(eventos)})")
+
     # R07 — event_type <-> contrato nos dois sentidos
     ida = {ev: eventos[ev].get("contract_id") for ev in eventos}
     volta = {ct["event_type"]: cid for cid, ct in contratos.items()}
@@ -855,6 +916,56 @@ payload_schema:
                     _w = _i
         diz(_w is not None and not r0h(_w),
             "a fonte REAL deste pacote passa pela R0H")
+
+    # R0I — IMPLEMENTED exige recibo de conformance contra produtor real
+    _ok_recibo = {"repo": "Archimedes-ImobTech-LICEU-6.0-", "producer_sha": "a" * 40,
+                  "run_id": "1", "job_id": "2", "test": "t", "passed_at": "2026-11-29",
+                  "contra": "PRODUTOR_REAL"}
+    diz(bool(_rimpl_falhas("x", {"implementation_status": "IMPLEMENTED", "conformance_tests": []})),
+        "R0I recusa IMPLEMENTED com conformance_tests vazio")
+    diz(not _rimpl_falhas("x", {"implementation_status": "IMPLEMENTED", "conformance_tests": [_ok_recibo]}),
+        "R0I aceita IMPLEMENTED com recibo completo")
+    diz(bool(_rimpl_falhas("x", {"implementation_status": "IMPLEMENTED",
+                                 "conformance_tests": [dict(_ok_recibo, contra="FIXTURE")]})),
+        "R0I recusa recibo contra fixture: so PRODUTOR_REAL promove")
+    diz(bool(_rimpl_falhas("x", {"implementation_status": "IMPLEMENTED",
+                                 "conformance_tests": [dict(_ok_recibo, producer_sha="abc123")]})),
+        "R0I recusa sha abreviado do produtor")
+    diz(bool(_rimpl_falhas("x", {"implementation_status": "IMPLEMENTADO"})),
+        "R0I recusa status fora do vocabulario")
+    # A OUTRA METADE: sem a regra, a marcacao passa. Roda a verificacao inteira
+    # sobre os registries REAIS com um evento promovido sem recibo, com a regra
+    # e sem ela (a mutacao), e exige que o veredito mude.
+    try:
+        import copy as _cp
+        _aqui = _os.path.dirname(_os.path.abspath(__file__))
+        def _ler(n):
+            with open(_os.path.join(_aqui, n), "rb") as fh:
+                _b = fh.read()
+            return _yy.safe_load(_b.decode("utf-8")), hashlib.sha256(_b).hexdigest()
+        (_const, _csha), (_prod, _), (_ctr, _ctsha), (_evr, _), (_led, _) = (
+            _ler(n) for n in ("liceu_constitution.yaml", "liceu_producer_registry.yaml",
+                              "liceu_contract_registry.yaml", "liceu_event_registry.yaml",
+                              "liceu_event_reconciliation_ledger.yaml"))
+        _evr = _cp.deepcopy(_evr)
+        _evr["events"]["archimedes.planning.state.authoritative"]["implementation_status"] = "IMPLEMENTED"
+        _hashes = {"constitution_sha256": _csha, "contract_registry_sha256": _ctsha,
+                   "governados": {"producer_registry": _prod.get("meta", {}),
+                                  "contract_registry": _ctr.get("meta", {}),
+                                  "event_registry": _evr.get("meta", {}),
+                                  "reconciliation_ledger": _led.get("meta", {})}}
+        _args = (_const, _prod, _ctr, _evr, _led, _hashes)
+        _com = [i for i in verificar(*_args).erros if i[0] == "R0I"]
+        _orig = globals()["_rimpl_falhas"]
+        globals()["_rimpl_falhas"] = lambda ev, e: []
+        try:
+            _sem = [i for i in verificar(*_args).erros if i[0] == "R0I"]
+        finally:
+            globals()["_rimpl_falhas"] = _orig
+        diz(bool(_com) and not _sem,
+            "MUTACAO: com a R0I a promocao sem recibo e ERRO; sem ela, passa em silencio")
+    except Exception as exc:  # pragma: no cover
+        diz(False, f"a mutacao da R0I nao rodou: {exc!r}")
 
     # os artifacts REAIS do pacote carregam limpos
     import os
