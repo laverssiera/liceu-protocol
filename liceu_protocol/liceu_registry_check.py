@@ -993,6 +993,9 @@ payload_schema:
                               "liceu_event_reconciliation_ledger.yaml"))
         _evr = _cp.deepcopy(_evr)
         _evr["events"]["archimedes.planning.state.authoritative"]["implementation_status"] = "IMPLEMENTED"
+        # SEM recibo, explicitamente: quando o evento real ganhar recibo, a
+        # mutacao continua testando a promocao sem ele (e nao a promocao certa)
+        _evr["events"]["archimedes.planning.state.authoritative"]["conformance_tests"] = []
         _hashes = {"constitution_sha256": _csha, "contract_registry_sha256": _ctsha,
                    "governados": {"producer_registry": _prod.get("meta", {}),
                                   "contract_registry": _ctr.get("meta", {}),
