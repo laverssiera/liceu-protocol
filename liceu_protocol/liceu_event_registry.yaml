@@ -10,7 +10,7 @@ meta:
   contract_registry_sha256: 0a31482dc712f94d69a9fe4631a66ef66568355f77c93fdf178b64d8ac50b8c1
   constitution_compatibility: 'compativel com 1.12.0: fronteira do ANCHOR precisada, envelope atribuido
     ao CORE, camadas transversais e core_dna acrescentados. Nenhuma capacidade, teto ou contrato alterado.'
-  versao: 1.10.0
+  versao: 1.11.0
   nota_versao: campo unico e monotonico. Antes havia registry_version=1.1.0 e versao=1.2.0 simultaneos,
     e a versao anterior (1.3.0) era superior a nova declarada.
 events:
@@ -26,6 +26,14 @@ events:
       canonical_publish: http
       asynchronous_propagation: nats_jetstream
     implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
+    para_implemented:
+      teste: 'conformance do contrato liceu.archimedes.planning-proposal@1.0.0 contra o fato publicado pelo ARCHIMEDES'
+      falta:
+      - 'o fato ja foi publicado pelo produtor real no laboratorio (CC-50, infra/laboratorio/prova-cc50-conformance-elo1.json no CORE, passo 2_arch_propose, event_id b9c828b1-8781-55f0-b4e2-eed8103f9d0b), mas o conformance C1..C4 do CC-50 foi aplicado SO ao evento da posicao 1'
+      - 'aplicar o conformance a esse fato e gravar o recibo com o producer_sha do ARCHIMEDES'
+      medido_em:
+        commit: 854e08271e69150bca4db7a818fffaf5170d2baf
+        data: '2026-11-30'
     conformance_tests: []
     posicao_na_cadeia: null
     natureza: ETAPA_INTERNA_DO_ELO_1
@@ -69,6 +77,14 @@ events:
       canonical_publish: http
       asynchronous_propagation: nats_jetstream
     implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
+    para_implemented:
+      teste: 'conformance do contrato liceu.cefeida.evidence@2.0.0 (inclui observed_at e causation_id = versao da proposta) contra o fato publicado pela CEFEIDA'
+      falta:
+      - 'o fato ja foi publicado pelo produtor real no laboratorio (CC-50, infra/laboratorio/prova-cc50-conformance-elo1.json no CORE, passo 3_cefeida, event_id b2b026cd-46dc-5749-bd88-c657c0c627c2), mas o conformance C1..C4 do CC-50 foi aplicado SO ao evento da posicao 1'
+      - 'aplicar o conformance a esse fato e gravar o recibo com o producer_sha da CEFEIDA'
+      medido_em:
+        commit: 144cdda0e958de1db8124a80265bf7443aac58d8
+        data: '2026-11-30'
     conformance_tests: []
     posicao_na_cadeia: 2
     contract_lifecycle: DECLARED
@@ -84,6 +100,17 @@ events:
       canonical_publish: http
       asynchronous_propagation: nats_jetstream
     implementation_status: DECLARED_WRONG_OWNER
+    para_implemented:
+      teste: 'conformance do contrato liceu.john.recommendation@2.1.0 contra fato publicado pelo JOHN no CORE'
+      falta:
+      - 'remover a emissao pelo OPERA (apps/opera/api/construction.py, medida no OPERA em 5d002ab): e o blocker declarado'
+      - 'o JOHN tem produtor (backend/federation/recommendation_publisher.py) e NENHUM recibo de conformance: publicar contra o CORE real, com a causa (evidencia da CEFEIDA) vinda de fato publicado'
+      - 'recibo com o producer_sha do JOHN'
+      medido_em:
+        commit: 40e022420f320abc2c5fcfb220bbc56c8eed7a63
+        data: '2026-11-30'
+        tambem:
+          OPERA: 5d002ab951d3e30e1899a993d40a096702b47af8
     conformance_tests: []
     blocker: produzido por liceu.opera em apps/opera/api/construction.py. O executor nao pode produzir
       a recomendacao que legitima a propria execucao. Remover antes de promover.
@@ -101,6 +128,15 @@ events:
       canonical_publish: http
       asynchronous_propagation: nats_jetstream
     implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
+    para_implemented:
+      teste: 'conformance do contrato liceu.anchor.authorization@1.1.0 (invariante EPOCA incluido) contra fato publicado pelo ANCHOR'
+      falta:
+      - 'o ANCHOR tem produtor (backend/app/federation/authorization_publisher.py) e NENHUM recibo de conformance'
+      - 'depende do elo 3: a autorizacao referencia a recomendacao do JOHN, que nao e fato publicado por dono certo'
+      - 'recibo com o producer_sha do ANCHOR'
+      medido_em:
+        commit: b61376f75e71b9d0ddc9da2a9d6d0bda5ca81556
+        data: '2026-11-30'
     conformance_tests: []
     posicao_na_cadeia: 4
     contract_lifecycle: DECLARED
@@ -116,6 +152,15 @@ events:
       canonical_publish: http
       asynchronous_propagation: nats_jetstream
     implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
+    para_implemented:
+      teste: 'conformance do contrato liceu.opera.execution@1.0.0 contra fato publicado pelo OPERA'
+      falta:
+      - 'NAO HA produtor: o event_type nao aparece no codigo do OPERA; o unico ''execution.created'' e registro de auditoria (apps/opera/modules/enterprise/service.py), nao fato'
+      - 'escrever o produtor sobre o contrato que JA existe (o CC-32 nao precisa escreve-lo: liceu.opera.execution 1.0.0 esta ACTIVE)'
+      - 'depende do elo 4 (anchor.authorization.granted)'
+      medido_em:
+        commit: 5d002ab951d3e30e1899a993d40a096702b47af8
+        data: '2026-11-30'
     conformance_tests: []
     posicao_na_cadeia: 5
     contract_lifecycle: DECLARED
@@ -128,6 +173,14 @@ events:
     natureza: RAMIFICACAO_DE_CONTINGENCIA
     transport: HTTP boundary oficial
     implementation_status: NAO_INICIADA
+    para_implemented:
+      teste: 'conformance do contrato liceu.authority.human-decision@2.0.0 (os 9 campos de autenticacao humana forte) contra fato publicado pelo plano de autoridade no CORE'
+      falta:
+      - 'NAO HA produtor: o event_type nao aparece no codigo do CORE'
+      - 'escrever o produtor no plano de autoridade e publicar; recibo com o sha do CORE'
+      medido_em:
+        commit: 61f03dd797e6728b0072f9f50d4f037a83e153dc
+        data: '2026-11-30'
     schema: ver liceu.authority.human-decision 1.1.0
     contract_lifecycle: ACTIVE
     nota: contract_lifecycle e do CONTRATO; implementation_status e do CODIGO. Nao sao contraditorios
@@ -144,6 +197,14 @@ events:
       canonical_publish: http
       asynchronous_propagation: nats_jetstream
     implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
+    para_implemented:
+      teste: 'conformance do contrato liceu.legal.admissibility@1.0.0 contra fato publicado pelo JURIDICOTECH'
+      falta:
+      - 'NAO HA produtor: o event_type nao aparece no codigo do JURIDICO-TECH'
+      - 'escrever o produtor e publicar contra o CORE real; recibo com o producer_sha do JURIDICO-TECH'
+      medido_em:
+        commit: a95c1798baec99b74ceb9d50767e19d4a0a71be0
+        data: '2026-11-30'
     conformance_tests: []
     posicao_na_cadeia: null
     natureza: PARECER_TRANSVERSAL
@@ -162,6 +223,14 @@ events:
       canonical_publish: http
       asynchronous_propagation: nats_jetstream
     implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
+    para_implemented:
+      teste: 'conformance do contrato liceu.hub.planning-request@1.0.0 (envelope e payload mandados = devolvidos pelo CORE, e a mutacao recusada) contra o fato publicado pelo HUB'
+      falta:
+      - 'o fato ja foi publicado pelo produtor real no laboratorio (CC-50, infra/laboratorio/prova-cc50-conformance-elo1.json no CORE, passo 1_hub, event_id 6c499a13-0a86-573e-b0eb-2aaf76b2259d), mas o conformance C1..C4 do CC-50 foi aplicado SO ao evento da posicao 1'
+      - 'aplicar o conformance a esse fato e gravar o recibo (CI ou LABORATORIO) com o producer_sha do HUB'
+      medido_em:
+        commit: afc088716f7163fa43ef2eba393df1451802c1f6
+        data: '2026-11-30'
     conformance_tests: []
     posicao_na_cadeia: null
     precede_elo: 1
@@ -181,6 +250,14 @@ events:
     natureza: AUDITORIA_DO_PLANO_DE_AUTORIDADE
     transport: HTTP boundary oficial
     implementation_status: EMITIDO_COMO_AUDITORIA_NAO_COMO_FATO
+    para_implemented:
+      teste: 'conformance do contrato de authority.fencing.rejected contra fato publicado pelo plano de autoridade no CORE'
+      falta:
+      - 'decisao do titular (ADR) de que o evento e FATO e nao auditoria: enquanto for auditoria, nada e contratualmente obrigado a agir sobre ele'
+      - 'hoje e emitido como auditoria em cv-backend-core/app/services/authority_control_plane.py; promovido a fato, recibo com o sha do CORE'
+      medido_em:
+        commit: 61f03dd797e6728b0072f9f50d4f037a83e153dc
+        data: '2026-11-30'
     contract_lifecycle: ACTIVE
     schema: ver liceu.authority.fencing-rejected 1.0.0
   authority.epoch.promoted:
@@ -194,6 +271,14 @@ events:
     natureza: AUDITORIA_DO_PLANO_DE_AUTORIDADE
     transport: HTTP boundary oficial
     implementation_status: EMITIDO_COMO_AUDITORIA_NAO_COMO_FATO
+    para_implemented:
+      teste: 'conformance do contrato de authority.epoch.promoted contra fato publicado pelo plano de autoridade no CORE'
+      falta:
+      - 'decisao do titular (ADR) de que o evento e FATO e nao auditoria: enquanto for auditoria, nada e contratualmente obrigado a agir sobre ele'
+      - 'hoje e emitido como auditoria em cv-backend-core/app/services/authority_control_plane.py; promovido a fato, recibo com o sha do CORE'
+      medido_em:
+        commit: 61f03dd797e6728b0072f9f50d4f037a83e153dc
+        data: '2026-11-30'
     contract_lifecycle: ACTIVE
     schema: ver liceu.authority.epoch-promoted 1.0.0
   authority.witness.attested:
@@ -207,6 +292,14 @@ events:
     natureza: AUDITORIA_DO_PLANO_DE_AUTORIDADE
     transport: HTTP boundary oficial
     implementation_status: EMITIDO_COMO_AUDITORIA_NAO_COMO_FATO
+    para_implemented:
+      teste: 'conformance do contrato de authority.witness.attested contra fato publicado pelo plano de autoridade no CORE'
+      falta:
+      - 'decisao do titular (ADR) de que o evento e FATO e nao auditoria: enquanto for auditoria, nada e contratualmente obrigado a agir sobre ele'
+      - 'hoje e emitido como auditoria em cv-backend-core/app/services/authority_control_plane.py; promovido a fato, recibo com o sha do CORE'
+      medido_em:
+        commit: 61f03dd797e6728b0072f9f50d4f037a83e153dc
+        data: '2026-11-30'
     contract_lifecycle: ACTIVE
     schema: ver liceu.authority.witness-attested 1.0.0
   authority.human_escalation:
@@ -220,6 +313,14 @@ events:
     natureza: AUDITORIA_DO_PLANO_DE_AUTORIDADE
     transport: HTTP boundary oficial
     implementation_status: EMITIDO_COMO_AUDITORIA_NAO_COMO_FATO
+    para_implemented:
+      teste: 'conformance do contrato de authority.human_escalation contra fato publicado pelo plano de autoridade no CORE'
+      falta:
+      - 'decisao do titular (ADR) de que o evento e FATO e nao auditoria: enquanto for auditoria, nada e contratualmente obrigado a agir sobre ele'
+      - 'hoje e emitido como auditoria em cv-backend-core/app/services/authority_control_plane.py; promovido a fato, recibo com o sha do CORE'
+      medido_em:
+        commit: 61f03dd797e6728b0072f9f50d4f037a83e153dc
+        data: '2026-11-30'
     contract_lifecycle: ACTIVE
     schema: ver liceu.authority.escalation-requested 1.0.0
     nota: event_type fora da convencao pontilhada — mantido como o codigo emite. Ver nota_de_nome no

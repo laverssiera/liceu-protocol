@@ -29,6 +29,12 @@ VERIFICACOES
   R10  a cadeia de lineage nao tem conflito (exigido e proibido ao mesmo tempo)
   R11  a cadeia causal minima esta completa e ordenada
   R12  capacidades declaradas coerentes com o plano de autoridade
+  R0I  IMPLEMENTED so com recibo de conformance contra produtor real
+  R0J  toda versao ACTIVE de contrato declara implementation_status, e ele
+       e IGUAL ao do evento que aponta para ela; a contagem de implementados
+       e a posicao de cada elo da cadeia sao DERIVADAS daqui (CC-41)
+  R0K  todo evento nao IMPLEMENTED diz o que falta: qual teste, o que falta,
+       medido em qual commit. O repositorio e derivado do Producer Registry
   R00  integridade do pacote: todo artifact governado presente
   R0E  nenhum artifact governado tem chave duplicada: o YAML fica com a
        ULTIMA e descarta a primeira, SEM ERRO, e a regra perdida nao volta
@@ -57,7 +63,7 @@ import datetime
 
 import yaml
 
-CHECKER_VERSION = "1.9.0"
+CHECKER_VERSION = "1.10.0"
 
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 PRODUCER_ID = re.compile(r"^liceu\.[a-z][a-z0-9-]*$")
@@ -334,6 +340,109 @@ def _rimpl_falhas(ev: str, e: dict) -> list:
             if not re.fullmatch(r"[0-9a-f]{64}", str(t["recibo_sha256"])):
                 falhas.append(f"{ev}: conformance_tests[{i}].recibo_sha256 nao e sha256 de 64 hex")
     return falhas
+
+
+# R0J -- O ESTADO DE IMPLEMENTACAO POR CONTRATO, LIDO POR MAQUINA (CC-41).
+#
+# Ate a 2.16.0 o Contract Registry declarava o proprio estado em PROSA, em
+# meta.status ("0/7 implementados"), e nada o cruzava com o implementation_status
+# por evento nem com o contador da cadeia. Agora cada versao ACTIVE carrega o
+# campo, no MESMO vocabulario do Event Registry. Como o mesmo valor vive em dois
+# artefatos, a igualdade e CONFERIDA (ADR-002: duas fontes divergem mesmo
+# escritas iguais). Contrato sem evento no registry (os 2 do CEA) nao pode ser
+# IMPLEMENTED: o recibo de conformance mora no evento, e sem evento nao ha recibo.
+def _rj_falhas(contract_reg: dict, event_reg: dict) -> list:
+    falhas = []
+    eventos = event_reg.get("events") or {}
+    for cid, vs in (contract_reg.get("contracts") or {}).items():
+        for v, d in vs.items():
+            if d.get("status") != "ACTIVE":
+                continue
+            st = d.get("implementation_status")
+            if st is None:
+                falhas.append(f"{cid}@{v}: versao ACTIVE sem implementation_status -- estado de "
+                              f"implementacao em prosa nao e lido por ninguem")
+                continue
+            if st not in STATUS_DE_IMPLEMENTACAO:
+                falhas.append(f"{cid}@{v}: implementation_status {st!r} fora do vocabulario")
+                continue
+            ev = d.get("event_type")
+            e = eventos.get(ev)
+            if e is None:
+                if st == "IMPLEMENTED":
+                    falhas.append(f"{cid}@{v}: IMPLEMENTED sem evento no Event Registry -- o recibo "
+                                  f"de conformance mora no evento, e sem evento nao ha recibo")
+                continue
+            if e.get("contract_id") == cid and str(e.get("contract_version")) == str(v) \
+                    and e.get("implementation_status") != st:
+                falhas.append(f"{cid}@{v}: implementation_status {st!r} diverge do evento {ev} "
+                              f"({e.get('implementation_status')!r})")
+    return falhas
+
+
+def contagem_derivada(contract_reg: dict, event_reg: dict) -> dict:
+    """Quantos contratos ativos estao IMPLEMENTED, e o estado de cada posicao 1..5."""
+    ativos = [(cid, v, d) for cid, vs in (contract_reg.get("contracts") or {}).items()
+              for v, d in vs.items() if d.get("status") == "ACTIVE"]
+    impl = sorted(f"{cid}@{v}" for cid, v, d in ativos if d.get("implementation_status") == "IMPLEMENTED")
+    posicoes = {}
+    for ev, e in (event_reg.get("events") or {}).items():
+        p = e.get("posicao_na_cadeia")
+        if isinstance(p, int) and p >= 1:
+            posicoes[p] = (ev, e.get("implementation_status"))
+    return {"ativos": len(ativos), "implementados": impl, "posicoes": dict(sorted(posicoes.items()))}
+
+
+# R0K -- O QUE FALTA PARA IMPLEMENTED, POR EVENTO (CC-41).
+#
+# Evento nao IMPLEMENTED diz qual teste, o que falta e em qual commit isso foi
+# medido. Sem a data e o commit, "falta X" e opiniao sem idade. O repositorio NAO
+# se escreve: deriva do owner pelo Producer Registry. Evento IMPLEMENTED nao
+# carrega o bloco: o que faltava deixou de faltar, e o bloco envelheceria calado.
+def _rk_falhas(event_reg: dict) -> list:
+    falhas = []
+    for ev, e in (event_reg.get("events") or {}).items():
+        p = e.get("para_implemented")
+        if e.get("implementation_status") == "IMPLEMENTED":
+            if p is not None:
+                falhas.append(f"{ev}: IMPLEMENTED ainda carrega para_implemented -- o que faltava "
+                              f"deixou de faltar, e o bloco envelheceria calado")
+            continue
+        if not isinstance(p, dict):
+            falhas.append(f"{ev}: {e.get('implementation_status')} sem para_implemented -- "
+                          f"o que falta para IMPLEMENTED nao esta escrito em lugar nenhum")
+            continue
+        falta = p.get("falta")
+        med = p.get("medido_em") or {}
+        if not str(p.get("teste") or "").strip():
+            falhas.append(f"{ev}: para_implemented sem teste")
+        if not isinstance(falta, list) or not falta or not all(str(x).strip() for x in falta):
+            falhas.append(f"{ev}: para_implemented sem a lista do que falta")
+        if not re.fullmatch(r"[0-9a-f]{40}", str(med.get("commit") or "")):
+            falhas.append(f"{ev}: para_implemented.medido_em.commit nao e sha completo de 40 hex")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(med.get("data") or "")):
+            falhas.append(f"{ev}: para_implemented.medido_em.data nao e AAAA-MM-DD")
+    return falhas
+
+
+def repositorio_do(owner: str, prod_reg: dict):
+    p = (prod_reg.get("producers") or {}).get(owner) or {}
+    if p.get("repository"):
+        return p["repository"]
+    h = p.get("hosted_in")
+    return ((prod_reg.get("producers") or {}).get(h) or {}).get("repository") if h else None
+
+
+def o_que_falta(event_reg: dict, prod_reg: dict) -> list:
+    linhas = []
+    for ev, e in (event_reg.get("events") or {}).items():
+        p = e.get("para_implemented") or {}
+        linhas.append({"evento": ev, "posicao": e.get("posicao_na_cadeia"),
+                       "status": e.get("implementation_status"), "produtor": e.get("owner"),
+                       "repositorio": repositorio_do(e.get("owner"), prod_reg),
+                       "teste": p.get("teste"), "falta": p.get("falta") or [],
+                       "medido_em": (p.get("medido_em") or {}).get("commit")})
+    return linhas
 
 
 def verificar(const, prod_reg, contract_reg, event_reg, ledger, hashes) -> Resultado:
@@ -681,6 +790,29 @@ def verificar(const, prod_reg, contract_reg, event_reg, ledger, hashes) -> Resul
             r.ok("R0I", f"0 de {len(eventos)} eventos IMPLEMENTED: nenhum recibo a conferir "
                         f"(vocabulario de implementation_status conferido nos {len(eventos)})")
 
+    # R0J — implementation_status por contrato; contagem e posicoes DERIVADAS
+    falhas_j = _rj_falhas(contract_reg, event_reg)
+    for f in falhas_j:
+        r.add("R0J", ERRO, f)
+    if not falhas_j:
+        cd = contagem_derivada(contract_reg, event_reg)
+        r.ok("R0J", f"{len(cd['implementados'])} de {cd['ativos']} versoes ACTIVE de contrato "
+                    f"IMPLEMENTED (DERIVADO de implementation_status, igual ao do evento): "
+                    f"{cd['implementados'] or 'nenhuma'}")
+        pos = cd["posicoes"]
+        r.ok("R0J", f"cadeia: {sum(1 for _, s in pos.values() if s == 'IMPLEMENTED')}/{len(pos)} "
+                    f"posicoes com evento IMPLEMENTED -- o TETO do contador substantivo; "
+                    + ", ".join(f"{p}={s}" for p, (_, s) in pos.items()))
+
+    # R0K — o que falta para IMPLEMENTED, por evento
+    falhas_k = _rk_falhas(event_reg)
+    for f in falhas_k:
+        r.add("R0K", ERRO, f)
+    if not falhas_k:
+        n = sum(1 for e in eventos.values() if e.get("implementation_status") != "IMPLEMENTED")
+        r.ok("R0K", f"{n} eventos nao IMPLEMENTED, todos com teste, o que falta e commit medido "
+                    f"(--o-que-falta imprime a lista, com o repositorio derivado)")
+
     # R07 — event_type <-> contrato nos dois sentidos
     ida = {ev: eventos[ev].get("contract_id") for ev in eventos}
     volta = {ct["event_type"]: cid for cid, ct in contratos.items()}
@@ -1014,6 +1146,89 @@ payload_schema:
     except Exception as exc:  # pragma: no cover
         diz(False, f"a mutacao da R0I nao rodou: {exc!r}")
 
+    # R0J / R0K — o campo por contrato e o que falta por evento (CC-41).
+    # Uma metade: o checker recusa. A outra (a mutacao): sem a regra, passa.
+    try:
+        import copy as _cp2
+        _aqui2 = _os.path.dirname(_os.path.abspath(__file__))
+
+        def _ler2(n):
+            with open(_os.path.join(_aqui2, n), "rb") as fh:
+                _b = fh.read()
+            return _yy.safe_load(_b.decode("utf-8")), hashlib.sha256(_b).hexdigest()
+        (_c2, _cs2), (_p2, _), (_t2, _ts2), (_e2, _), (_l2, _) = (
+            _ler2(n) for n in ("liceu_constitution.yaml", "liceu_producer_registry.yaml",
+                               "liceu_contract_registry.yaml", "liceu_event_registry.yaml",
+                               "liceu_event_reconciliation_ledger.yaml"))
+
+        def _roda(ctr, evr, regra):
+            hs = {"constitution_sha256": _cs2, "contract_registry_sha256": _ts2,
+                  "governados": {"producer_registry": _p2.get("meta", {}),
+                                 "contract_registry": ctr.get("meta", {}),
+                                 "event_registry": evr.get("meta", {}),
+                                 "reconciliation_ledger": _l2.get("meta", {})}}
+            return [i for i in verificar(_c2, _p2, ctr, evr, _l2, hs).erros if i[0] == regra]
+
+        def _com_e_sem(ctr, evr, regra, func):
+            com = _roda(ctr, evr, regra)
+            orig = globals()[func]
+            globals()[func] = lambda *a, **k: []
+            try:
+                sem = _roda(ctr, evr, regra)
+            finally:
+                globals()[func] = orig
+            return com, sem
+
+        diz(not _roda(_t2, _e2, "R0J") and not _roda(_t2, _e2, "R0K"),
+            "R0J/R0K: os registries REAIS passam")
+
+        # contrato ACTIVE sem o campo
+        _t = _cp2.deepcopy(_t2)
+        del _t["contracts"]["liceu.opera.execution"]["1.0.0"]["implementation_status"]
+        com, sem = _com_e_sem(_t, _e2, "R0J", "_rj_falhas")
+        diz(bool(com) and not sem,
+            "MUTACAO R0J: contrato ACTIVE sem implementation_status e ERRO; sem a regra, passa")
+
+        # ITEM 4 do cartao: contrato marcado IMPLEMENTED sem conformance passando
+        _t = _cp2.deepcopy(_t2)
+        _t["contracts"]["liceu.opera.execution"]["1.0.0"]["implementation_status"] = "IMPLEMENTED"
+        com, sem = _com_e_sem(_t, _e2, "R0J", "_rj_falhas")
+        diz(bool(com) and not sem,
+            "MUTACAO R0J: contrato IMPLEMENTED cujo evento nao tem recibo e ERRO; sem a regra, passa")
+
+        # contrato sem evento (CEA) marcado IMPLEMENTED: nao ha onde morar recibo
+        _t = _cp2.deepcopy(_t2)
+        _t["contracts"]["liceu.cea.financial-exposure"]["1.0.0"]["implementation_status"] = "IMPLEMENTED"
+        diz(bool(_roda(_t, _e2, "R0J")),
+            "R0J recusa IMPLEMENTED em contrato sem evento no registry (os 2 do CEA)")
+
+        # a contagem e DERIVADA: promover no par contrato+evento muda o numero
+        _cd0 = contagem_derivada(_t2, _e2)
+        _t = _cp2.deepcopy(_t2)
+        _t["contracts"]["liceu.opera.execution"]["1.0.0"]["implementation_status"] = "IMPLEMENTED"
+        diz(len(contagem_derivada(_t, _e2)["implementados"]) == len(_cd0["implementados"]) + 1,
+            "a contagem de implementados e derivada do campo, nao escrita")
+
+        # evento nao IMPLEMENTED sem o que falta
+        _e = _cp2.deepcopy(_e2)
+        del _e["events"]["opera.execution.created"]["para_implemented"]
+        com, sem = _com_e_sem(_t2, _e, "R0K", "_rk_falhas")
+        diz(bool(com) and not sem,
+            "MUTACAO R0K: evento nao IMPLEMENTED sem para_implemented e ERRO; sem a regra, passa")
+
+        _e = _cp2.deepcopy(_e2)
+        _e["events"]["opera.execution.created"]["para_implemented"]["medido_em"]["commit"] = "5d002ab"
+        diz(bool(_roda(_t2, _e, "R0K")), "R0K recusa commit abreviado em medido_em")
+
+        _e = _cp2.deepcopy(_e2)
+        _e["events"]["archimedes.planning.state.authoritative"]["para_implemented"] = {"teste": "x"}
+        diz(bool(_roda(_t2, _e, "R0K")), "R0K recusa evento IMPLEMENTED que ainda diz o que falta")
+
+        diz(all(l["repositorio"] for l in o_que_falta(_e2, _p2)),
+            "o repositorio de cada evento deriva do Producer Registry (authority via hosted_in)")
+    except Exception as exc:  # pragma: no cover
+        diz(False, f"as mutacoes da R0J/R0K nao rodaram: {exc!r}")
+
     # os artifacts REAIS do pacote carregam limpos
     import os
     aqui = os.path.dirname(os.path.abspath(__file__))
@@ -1048,6 +1263,8 @@ def main() -> int:
                     help="gera MANIFEST com sha256 de cada peca")
     ap.add_argument("--self-test", action="store_true",
                     help="R0E: prova que a chave duplicada e recusada")
+    ap.add_argument("--o-que-falta", action="store_true",
+                    help="R0K: para cada evento, o que falta para IMPLEMENTED")
     a = ap.parse_args()
 
     if a.self_test:
@@ -1117,6 +1334,20 @@ def main() -> int:
             for nome, h in sorted(man.items()):
                 f.write(f"{h}  {nome}\n")
         print(f"MANIFEST gravado: {a.write_manifest} ({len(man)} pecas)")
+
+    if a.o_que_falta:
+        print("O QUE FALTA PARA IMPLEMENTED, POR EVENTO (repositorio derivado do Producer Registry)\n")
+        for l in sorted(o_que_falta(evr, prod), key=lambda l: (l["posicao"] is None, l["posicao"] or 0, l["evento"])):
+            pos = "-" if l["posicao"] is None else l["posicao"]
+            print(f"[{pos}] {l['evento']}  {l['status']}")
+            print(f"    produtor {l['produtor']}  repositorio {l['repositorio']}"
+                  + (f"  medido em {l['medido_em'][:7]}" if l["medido_em"] else ""))
+            if l["teste"]:
+                print(f"    teste: {l['teste']}")
+            for f in l["falta"]:
+                print(f"    - {f}")
+            print()
+        return 0
 
     print(f"Registry Consistency Checker v{CHECKER_VERSION}")
     print(f"constituicao v{const['meta']['versao']} ({csha[:16]})\n")

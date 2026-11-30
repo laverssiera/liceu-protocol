@@ -1,6 +1,6 @@
 meta:
   artifact: LICEU_CONTRACT_REGISTRY
-  registry_version: 2.16.0
+  registry_version: 2.17.0
   fase: P2.1
   data: '2026-08-29'
   constitution_version: 1.18.0
@@ -8,8 +8,9 @@ meta:
     anterior estava defasado — dizia 10 quando havia 11. Pedido de planejamento (1) + cadeia
     causal minima (5) + extensao CEA (2) + decisao humana (1) + admissibilidade juridica (1)
     + auditoria do plano de autoridade (4) = 15 contract_ids, 21 contract_versions.'
-  status: DEFINIDO — 0/7 implementados. Os 2 do CEA substituem wave83/wave92 e NAO foram aplicados ao
-    codigo.
+  status: 'DEFINIDO. Quantos estao implementados NAO se escreve aqui: o registry_checker (R0J) DERIVA
+    a contagem de `implementation_status` de cada versao ACTIVE. Os 2 do CEA substituem wave83/wave92
+    e NAO foram aplicados ao codigo.'
   regra: 'Contrato definido nao e contrato implementado. A promocao para implementado exige conformance
     test passando contra produtor real.
 
@@ -27,6 +28,13 @@ meta:
     por decisao: exigir forcaria preenchimento, e preenchimento sob pressao produz referencia inventada.
     Ausencia honesta e melhor que referencia falsa.'
   indexacao: contract_id -> contract_version -> definicao
+  changelog_2_17_0: 'MINOR do registry (CC-41, 2026-11-30): o estado de implementacao sai da
+    PROSA (meta.status dizia "0/7 implementados" -- texto livre, nao lido por maquina, e ja
+    falso: em 2026-11-29 o 7 nao correspondia a nenhuma contagem das chaves) e vira o campo
+    `implementation_status` em cada versao ACTIVE, no MESMO vocabulario do Event Registry. O
+    checker (R0J) recusa versao ACTIVE sem o campo e recusa divergencia com o evento que aponta
+    para ela: e o mesmo valor em dois artefatos, e por isso a igualdade e CONFERIDA, nao confiada
+    (ADR-002). Nenhum contrato promovido nesta passada.'
   changelog_2_16_0: 'MINOR do registry (2026-10-28, opcao A fase 1, decisao do titular): o invariante EPOCA
     de liceu.anchor.authorization 1.1.0 e EMENDADO em tres partes -- o produtor preenche a epoca observada
     no inicio da decisao; o CORE confere e recusa, nao recarimba; copiar a da causa continua recusado.
@@ -252,6 +260,7 @@ contracts:
             required:
             - crs
       status: ACTIVE
+      implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
   liceu.archimedes.planning-state:
     2.0.0:
       contract_version: 2.0.0
@@ -387,6 +396,7 @@ contracts:
       changelog_2_0_0: 'MAJOR (ADR-004, 2026-09-21): causation_id obrigatorio no envelope (= proposta);
         candidates[].evidence_refs obrigatorio, >=1, resolvivel (resolvable_refs). 1.0.0 -> RETIRED.'
       status: ACTIVE
+      implementation_status: IMPLEMENTED
     1.0.0:
       contract_version: 1.0.0
       event_type: archimedes.planning.state.authoritative
@@ -572,6 +582,7 @@ contracts:
       changelog_2_0_0: 'MAJOR (ADR-004, 2026-09-21): causation_id obrigatorio no envelope (= versao da proposta);
         subject_ref obrigatorio (= artifact_id da proposta). 1.0.0 -> RETIRED.'
       status: ACTIVE
+      implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
     1.0.0:
       contract_version: 1.0.0
       event_type: cefeida.evidence.published
@@ -794,6 +805,7 @@ contracts:
         passar recomendacao sem metodo e sem dissenso — o que o elo 3 existe para impedir. MAJOR de graca:
         nenhum fato do contrato existe; 1.0.0 -> RETIRED.'
       status: ACTIVE
+      implementation_status: DECLARED_WRONG_OWNER
     2.0.0:
       contract_version: 2.0.0
       event_type: john.recommendation.generated
@@ -1164,6 +1176,7 @@ contracts:
       changelog_1_1_0: 'MINOR: acrescenta legal_basis_refs (opcional). Nenhum campo existente alterado;
         consumidores de 1.0.0 permanecem validos.'
       status: ACTIVE
+      implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
     1.0.0:
       contract_version: 1.0.0
       event_type: anchor.authorization.granted
@@ -1310,6 +1323,7 @@ contracts:
             type: string
             description: 'padrao BLOCKED: input autoritativo ausente -> nao inventar valor'
       status: ACTIVE
+      implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
   liceu.cea.financial-exposure:
     1.0.0:
       contract_version: 1.0.0
@@ -1377,6 +1391,7 @@ contracts:
           lineage:
             type: object
       status: ACTIVE
+      implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
   liceu.cea.continental-financial-exposure:
     1.0.0:
       contract_version: 1.0.0
@@ -1426,6 +1441,7 @@ contracts:
             type: object
             description: rastreabilidade da consolidacao
       status: ACTIVE
+      implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
   liceu.authority.human-decision:
     1.0.0:
       contract_id: liceu.authority.human-decision
@@ -1525,6 +1541,7 @@ contracts:
       contract_id: liceu.authority.human-decision
       contract_version: 2.0.0
       status: ACTIVE
+      implementation_status: NAO_INICIADA
       owner: liceu.authority
       allowed_producers:
       - liceu.authority
@@ -1870,6 +1887,7 @@ contracts:
               legal_basis_refs:
                 maxItems: 0
       status: ACTIVE
+      implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
   liceu.hub.planning-request:
     1.0.0:
       contract_version: 1.0.0
@@ -2013,6 +2031,7 @@ contracts:
             - CIVILIZACIONAL
             - INTERPLANETARIA
       status: ACTIVE
+      implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
   # Auditoria do plano de autoridade — os quatro event_type `authority.` que o
   # CORE JA emite, e que nao tinham dono declarado em lugar nenhum. Entram com
   # posicao_na_cadeia null de proposito: sao auditoria, nao elos. Dar numero a
@@ -2024,6 +2043,7 @@ contracts:
       contract_id: liceu.authority.fencing-rejected
       contract_version: 1.0.0
       status: ACTIVE
+      implementation_status: EMITIDO_COMO_AUDITORIA_NAO_COMO_FATO
       owner: liceu.authority
       allowed_producers:
       - liceu.authority
@@ -2078,6 +2098,7 @@ contracts:
       contract_id: liceu.authority.epoch-promoted
       contract_version: 1.0.0
       status: ACTIVE
+      implementation_status: EMITIDO_COMO_AUDITORIA_NAO_COMO_FATO
       owner: liceu.authority
       allowed_producers:
       - liceu.authority
@@ -2130,6 +2151,7 @@ contracts:
       contract_id: liceu.authority.witness-attested
       contract_version: 1.0.0
       status: ACTIVE
+      implementation_status: EMITIDO_COMO_AUDITORIA_NAO_COMO_FATO
       owner: liceu.authority
       allowed_producers:
       - liceu.authority
@@ -2190,6 +2212,7 @@ contracts:
       contract_id: liceu.authority.escalation-requested
       contract_version: 1.0.0
       status: ACTIVE
+      implementation_status: EMITIDO_COMO_AUDITORIA_NAO_COMO_FATO
       owner: liceu.authority
       allowed_producers:
       - liceu.authority
