@@ -279,7 +279,17 @@ STATUS_DE_IMPLEMENTACAO = {
     "DECLARED_BUT_NOT_IMPLEMENTED", "IMPLEMENTED", "DECLARED_WRONG_OWNER",
     "NAO_INICIADA", "EMITIDO_COMO_AUDITORIA_NAO_COMO_FATO",
 }
-RECIBO_DE_CONFORMANCE = ("repo", "producer_sha", "run_id", "job_id", "test", "passed_at", "contra")
+RECIBO_DE_CONFORMANCE = ("forma", "repo", "producer_sha", "test", "passed_at", "contra")
+# Duas formas de recibo, e a forma e campo OBRIGATORIO para que ninguem leia
+# uma pela outra. CI: run e job do GitHub Actions, verificaveis pela API.
+# LABORATORIO (decisao do titular, 2026-11-29): o recibo e um arquivo gravado
+# num repositorio, identificado por repo + commit completo + caminho + sha256
+# do arquivo -- ele prova DE ONDE veio e que nao mudou, nao que a execucao
+# aconteceu como diz. E a forma mais fraca, e o veredito diz isso.
+FORMAS_DE_RECIBO = {
+    "CI": ("run_id", "job_id"),
+    "LABORATORIO": ("recibo_repo", "recibo_commit", "recibo_path", "recibo_sha256"),
+}
 
 
 def _rimpl_falhas(ev: str, e: dict) -> list:
@@ -306,9 +316,23 @@ def _rimpl_falhas(ev: str, e: dict) -> list:
             falhas.append(f"{ev}: conformance_tests[{i}] contra {t['contra']!r} -- so PRODUTOR_REAL promove")
         if not re.fullmatch(r"[0-9a-f]{40}", str(t["producer_sha"])):
             falhas.append(f"{ev}: conformance_tests[{i}].producer_sha nao e sha completo de 40 hex")
-        for k in ("run_id", "job_id"):
-            if not re.fullmatch(r"[0-9]+", str(t[k])):
-                falhas.append(f"{ev}: conformance_tests[{i}].{k} nao e id numerico de execucao")
+        forma = t["forma"]
+        if forma not in FORMAS_DE_RECIBO:
+            falhas.append(f"{ev}: conformance_tests[{i}].forma {forma!r} fora de {sorted(FORMAS_DE_RECIBO)}")
+            continue
+        faltam = [k for k in FORMAS_DE_RECIBO[forma] if not str(t.get(k) or "").strip()]
+        if faltam:
+            falhas.append(f"{ev}: conformance_tests[{i}] ({forma}) sem {faltam}")
+            continue
+        if forma == "CI":
+            for k in ("run_id", "job_id"):
+                if not re.fullmatch(r"[0-9]+", str(t[k])):
+                    falhas.append(f"{ev}: conformance_tests[{i}].{k} nao e id numerico de execucao")
+        else:
+            if not re.fullmatch(r"[0-9a-f]{40}", str(t["recibo_commit"])):
+                falhas.append(f"{ev}: conformance_tests[{i}].recibo_commit nao e sha completo de 40 hex")
+            if not re.fullmatch(r"[0-9a-f]{64}", str(t["recibo_sha256"])):
+                falhas.append(f"{ev}: conformance_tests[{i}].recibo_sha256 nao e sha256 de 64 hex")
     return falhas
 
 
@@ -646,8 +670,13 @@ def verificar(const, prod_reg, contract_reg, event_reg, ledger, hashes) -> Resul
     if not falhas_impl:
         impl = [ev for ev, e in eventos.items() if e.get("implementation_status") == "IMPLEMENTED"]
         if impl:
+            formas = sorted({t.get("forma") for ev in impl for t in eventos[ev]["conformance_tests"]})
             r.ok("R0I", f"{len(impl)} de {len(eventos)} eventos IMPLEMENTED, todos com recibo de "
-                        f"conformance contra produtor real (forma conferida; run nao consultado aqui)")
+                        f"conformance contra produtor real, forma(s) {formas} (so a FORMA do recibo e "
+                        f"conferida aqui; run e arquivo nao sao consultados)")
+            if "LABORATORIO" in formas:
+                r.add("R0I", AVISO, "ha recibo de LABORATORIO: prova a origem e a integridade do "
+                                    "arquivo, nao a execucao em ambiente verificavel por terceiro")
         else:
             r.ok("R0I", f"0 de {len(eventos)} eventos IMPLEMENTED: nenhum recibo a conferir "
                         f"(vocabulario de implementation_status conferido nos {len(eventos)})")
@@ -918,9 +947,24 @@ payload_schema:
             "a fonte REAL deste pacote passa pela R0H")
 
     # R0I — IMPLEMENTED exige recibo de conformance contra produtor real
-    _ok_recibo = {"repo": "Archimedes-ImobTech-LICEU-6.0-", "producer_sha": "a" * 40,
+    _ok_recibo = {"forma": "CI", "repo": "Archimedes-ImobTech-LICEU-6.0-", "producer_sha": "a" * 40,
                   "run_id": "1", "job_id": "2", "test": "t", "passed_at": "2026-11-29",
                   "contra": "PRODUTOR_REAL"}
+    _ok_lab = {"forma": "LABORATORIO", "repo": "Archimedes-ImobTech-LICEU-6.0-", "producer_sha": "a" * 40,
+               "test": "t", "passed_at": "2026-11-29", "contra": "PRODUTOR_REAL",
+               "recibo_repo": "LICEU_6.0_CONSTRUTORA_VIRTUAL", "recibo_commit": "b" * 40,
+               "recibo_path": "infra/laboratorio/x.json", "recibo_sha256": "c" * 64}
+    diz(not _rimpl_falhas("x", {"implementation_status": "IMPLEMENTED", "conformance_tests": [_ok_lab]}),
+        "R0I aceita recibo de LABORATORIO completo")
+    diz(bool(_rimpl_falhas("x", {"implementation_status": "IMPLEMENTED",
+                                 "conformance_tests": [dict(_ok_lab, recibo_sha256="")]})),
+        "R0I recusa recibo de LABORATORIO sem o sha256 do arquivo")
+    diz(bool(_rimpl_falhas("x", {"implementation_status": "IMPLEMENTED",
+                                 "conformance_tests": [{k: v for k, v in _ok_recibo.items() if k != "forma"}]})),
+        "R0I recusa recibo sem forma: CI e laboratorio nao se leem um pelo outro")
+    diz(bool(_rimpl_falhas("x", {"implementation_status": "IMPLEMENTED",
+                                 "conformance_tests": [dict(_ok_lab, forma="CI")]})),
+        "R0I recusa recibo de laboratorio rotulado CI (sem run_id e job_id)")
     diz(bool(_rimpl_falhas("x", {"implementation_status": "IMPLEMENTED", "conformance_tests": []})),
         "R0I recusa IMPLEMENTED com conformance_tests vazio")
     diz(not _rimpl_falhas("x", {"implementation_status": "IMPLEMENTED", "conformance_tests": [_ok_recibo]}),
