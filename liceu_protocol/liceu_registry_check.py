@@ -27,7 +27,9 @@ VERIFICACOES
   R08  toda contract_version e SemVer estrito
   R09  toda referencia de payload_schema resolve
   R10  a cadeia de lineage nao tem conflito (exigido e proibido ao mesmo tempo)
-  R11  a cadeia causal minima esta completa e ordenada
+  R11  a cadeia causal minima esta completa e ordenada; campo exigido a
+       montante e proibido a jusante so passa se estiver em
+       lineage_chain.colisoes_sancionadas, com motivo e decisao (CC-54)
   R12  capacidades declaradas coerentes com o plano de autoridade
   R0I  IMPLEMENTED so com recibo de conformance contra produtor real
   R0J  toda versao ACTIVE de contrato declara implementation_status, e ele
@@ -70,7 +72,7 @@ import datetime
 
 import yaml
 
-CHECKER_VERSION = "1.12.0"
+CHECKER_VERSION = "1.13.0"
 
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 PRODUCER_ID = re.compile(r"^liceu\.[a-z][a-z0-9-]*$")
@@ -627,6 +629,48 @@ def _rm_falhas(event_reg: dict, ledger: dict) -> list:
     return falhas
 
 
+# R11, a parte das colisoes (CC-54). O aviso antigo trazia a propria
+# justificativa ("esperado quando o campo pertence a etapa anterior") e
+# imprimia a MESMA frase se a proibicao fosse indevida: comportamento observado
+# escrito como principio, a classe 7 dentro do verificador. Agora a colisao
+# legitima e uma decisao registrada, e a proxima, que ninguem examinou, e ERRO.
+CAMPOS_DA_SANCAO = ("elo", "evento", "campo", "motivo", "decidida_em", "decidida_por")
+
+
+def _r11_colisoes(cadeia, eventos, versoes_por_id, sancionadas) -> list:
+    """[(nivel, msg)] das colisoes exigido-a-montante x proibido-a-jusante."""
+    validas, out = {}, []
+    for s in sancionadas or []:
+        faltam = [k for k in CAMPOS_DA_SANCAO if not str((s or {}).get(k) or "").strip()]
+        if faltam:
+            out.append((ERRO, f"colisao sancionada sem {faltam}: sancao sem motivo e decisao nao e sancao"))
+            continue
+        validas[(int(s["elo"]), s["evento"], s["campo"])] = s
+    acumulado: set = set()
+    vistas = set()
+    for i, e in enumerate(cadeia, 1):
+        _vs = versoes_por_id.get(eventos[e].get("contract_id")) or {}
+        ct = _vs.get(str(eventos[e].get("contract_version")))
+        if ct is None:
+            continue
+        forb = set((ct.get("forbidden_envelope_fields") or {}).keys())
+        req = set(ct.get("required_envelope_fields") or [])
+        for campo in sorted(acumulado & forb) if i > 1 else []:
+            s = validas.get((i, e, campo))
+            vistas.add((i, e, campo))
+            if s:
+                out.append(("OK", f"elo {i} ({e}) proibe {campo}, exigido a montante -- colisao sancionada "
+                                  f"por {s['decidida_por']} em {s['decidida_em']}: {s['motivo']}"))
+            else:
+                out.append((ERRO, f"elo {i} ({e}) proibe campo ja exigido a montante: {campo} -- e NAO esta "
+                                  f"em lineage_chain.colisoes_sancionadas"))
+        acumulado |= req
+    for chave in sorted(set(validas) - vistas):
+        out.append((AVISO, f"colisao sancionada que nao ocorre mais na cadeia: elo {chave[0]} "
+                           f"{chave[1]} {chave[2]}"))
+    return out
+
+
 def verificar(const, prod_reg, contract_reg, event_reg, ledger, hashes) -> Resultado:
     r = Resultado()
 
@@ -1081,21 +1125,14 @@ def verificar(const, prod_reg, contract_reg, event_reg, ledger, hashes) -> Resul
             r.ok("R11", f"cadeia causal minima completa e ordenada ({len(cadeia)} elos)")
 
         # a separacao de autoridade deve ser monotonica ao longo da cadeia:
-        # cada elo pode emitir o que o anterior nao podia, nunca o contrario
-        acumulado: set[str] = set()
-        for i, e in enumerate(cadeia, 1):
-            _vs = versoes_por_id.get(eventos[e].get("contract_id")) or {}
-            ct = _vs.get(str(eventos[e].get("contract_version")))
-            if ct is None:
-                continue
-            forb = set((ct.get("forbidden_envelope_fields") or {}).keys())
-            req = set(ct.get("required_envelope_fields") or [])
-            regressao = acumulado & forb
-            if regressao and i > 1:
-                r.add("R11", AVISO,
-                      f"elo {i} ({e}) proibe campo ja exigido a montante: {sorted(regressao)}",
-                      "esperado quando o campo pertence a etapa anterior e nao se propaga")
-            acumulado |= req
+        # cada elo pode emitir o que o anterior nao podia, nunca o contrario.
+        # Colisao so passa se for decisao registrada (CC-54).
+        sanc = (contract_reg.get("lineage_chain") or {}).get("colisoes_sancionadas")
+        for nivel, msg in _r11_colisoes(cadeia, eventos, versoes_por_id, sanc):
+            if nivel == "OK":
+                r.ok("R11", msg)
+            else:
+                r.add("R11", nivel, msg)
 
     # R12 — capacidades coerentes com o plano
     incoer = []
@@ -1422,6 +1459,50 @@ payload_schema:
             "o repositorio de cada evento deriva do Producer Registry (authority via hosted_in)")
     except Exception as exc:  # pragma: no cover
         diz(False, f"as mutacoes da R0J/R0K nao rodaram: {exc!r}")
+
+    # R11 — colisoes sancionadas (CC-54), sobre os registries REAIS
+    try:
+        import copy as _cp5
+        _aqui5 = _os.path.dirname(_os.path.abspath(__file__))
+
+        def _ler5(n):
+            with open(_os.path.join(_aqui5, n), "rb") as fh:
+                return _yy.safe_load(fh.read().decode("utf-8"))
+        _c5, _t5, _e5 = (_ler5(n) for n in ("liceu_constitution.yaml", "liceu_contract_registry.yaml",
+                                              "liceu_event_registry.yaml"))
+        _cad = _c5["minimum_federated_causal_thread"]["cadeia"]
+        _vpi = {cid: dict(vs) for cid, vs in _t5["contracts"].items()}
+        _sanc = _t5["lineage_chain"]["colisoes_sancionadas"]
+
+        def _niveis(vpi, sanc):
+            return [n for n, _ in _r11_colisoes(_cad, _e5["events"], vpi, sanc)]
+        diz(_niveis(_vpi, _sanc) == ["OK"], "R11: com a lista como esta, a colisao do elo 5 passa citando a decisao")
+
+        # 1. colisao nova, inventada, fora da lista
+        _v2 = _cp5.deepcopy(_vpi)
+        _anchor = _e5["events"]["anchor.authorization.granted"]
+        _ct = _v2[_anchor["contract_id"]][str(_anchor["contract_version"])]
+        _ct.setdefault("forbidden_envelope_fields", {})["causation_id"] = "colisao inventada pelo teste"
+        _n = _niveis(_v2, _sanc)
+        diz(ERRO in _n, "R11: colisao nova fora da lista e ERRO")
+
+        # 2. decision_id tirado da lista
+        diz(_niveis(_vpi, []) == [ERRO], "R11: sem a sancao, a colisao do elo 5 que era aviso vira ERRO")
+
+        # sancao sem motivo nao e sancao
+        _s3 = [dict(_sanc[0], motivo="")]
+        diz(ERRO in _niveis(_vpi, _s3), "R11: sancao sem motivo e ERRO")
+
+        # MUTACAO: sem a regra (toda colisao lida como sancionada), a inventada passa
+        _orig11 = globals()["_r11_colisoes"]
+        globals()["_r11_colisoes"] = lambda *a: [("OK", "x")]
+        try:
+            diz(ERRO not in [n for n, _ in globals()["_r11_colisoes"](_cad, _e5["events"], _v2, _sanc)],
+                "MUTACAO R11: sem a regra, a colisao inventada passa sem acusacao")
+        finally:
+            globals()["_r11_colisoes"] = _orig11
+    except Exception as exc:  # pragma: no cover
+        diz(False, f"as mutacoes da R11 nao rodaram: {exc!r}")
 
     # R0M — a promocao passa pelo ledger (CC-53, caminho A)
     try:
