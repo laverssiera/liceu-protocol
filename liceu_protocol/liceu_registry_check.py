@@ -38,6 +38,10 @@ VERIFICACOES
   R0L  artefato governado cujo CONTEUDO mudou e cuja VERSAO declarada nao
        mudou e ERRO: o par versao -> sha256 de cada um mora em
        liceu_versoes_governadas.yaml e e conferido offline, sem git (CC-52)
+  R0M  evento IMPLEMENTED exige, no Reconciliation Ledger, o bloco `promocao`:
+       produtor medido, consumidor medido, runtime_verified e cada item de
+       evidence_required ATENDIDO (com referencia) ou PENDENTE (com motivo).
+       O ledger governa a montante (titular, 2026-11-30, CC-53 caminho A)
   R00  integridade do pacote: todo artifact governado presente
   R0E  nenhum artifact governado tem chave duplicada: o YAML fica com a
        ULTIMA e descarta a primeira, SEM ERRO, e a regra perdida nao volta
@@ -66,7 +70,7 @@ import datetime
 
 import yaml
 
-CHECKER_VERSION = "1.11.0"
+CHECKER_VERSION = "1.12.0"
 
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 PRODUCER_ID = re.compile(r"^liceu\.[a-z][a-z0-9-]*$")
@@ -558,6 +562,71 @@ def o_que_falta(event_reg: dict, prod_reg: dict) -> list:
     return linhas
 
 
+# R0M -- A PROMOCAO PASSA PELO LEDGER (CC-53, caminho A, decisao do titular).
+#
+# O `cadeia_auditavel` do ledger declara a ordem RECONCILIATION LEDGER -> EVENT
+# REGISTRY, e as PRs #52, #53 e #54 promoveram o elo 1 no registry sem tocar no
+# ledger: ele era o unico lugar do ecossistema onde o elo 1 nao tinha acontecido.
+# Um artefato que se diz a montante e e ignorado e a classe 8. Os campos de
+# discovery NAO sao exigidos aqui: sao o snapshot gerado em 2026-08-29, e o
+# gerador nao existe mais para os reexecutar. O que se exige e o bloco
+# `promocao`, que e medicao com recibo.
+ESTADOS_DE_EVIDENCIA = {"ATENDIDO": "referencia", "PENDENTE": "motivo"}
+
+
+def _entrada_no_ledger(ledger: dict, ev: str):
+    for k, bloco in (ledger or {}).items():
+        if k != "meta" and isinstance(bloco, dict) and isinstance(bloco.get(ev), dict):
+            return bloco[ev]
+    return None
+
+
+def _rm_falhas(event_reg: dict, ledger: dict) -> list:
+    falhas = []
+    for ev, e in (event_reg.get("events") or {}).items():
+        if e.get("implementation_status") != "IMPLEMENTED":
+            continue
+        ent = _entrada_no_ledger(ledger, ev)
+        if ent is None:
+            falhas.append(f"{ev}: IMPLEMENTED sem entrada no Reconciliation Ledger, que governa a montante")
+            continue
+        p = ent.get("promocao")
+        if not isinstance(p, dict):
+            falhas.append(f"{ev}: IMPLEMENTED e o ledger nao registra a promocao "
+                          f"(discovery_status {ent.get('discovery_status')!r}) -- o ledger e a montante")
+            continue
+        prods = p.get("produtor_medido")
+        if not isinstance(prods, list) or not prods or not all(
+                isinstance(x, dict) and re.fullmatch(r"[0-9a-f]{40}", str(x.get("producer_sha") or ""))
+                for x in prods):
+            falhas.append(f"{ev}: promocao sem produtor_medido com producer_sha completo")
+        if not isinstance(p.get("consumidor_medido"), list):
+            falhas.append(f"{ev}: promocao sem consumidor_medido (lista; vazia se nenhum foi medido)")
+        if not isinstance(p.get("runtime_verified"), bool):
+            falhas.append(f"{ev}: promocao sem runtime_verified booleano")
+        itens = p.get("evidence_required")
+        pedidos = [str(x) for x in (ent.get("evidence_required") or [])]
+        if not isinstance(itens, list):
+            falhas.append(f"{ev}: promocao sem evidence_required")
+            continue
+        vistos = set()
+        for i, it in enumerate(itens):
+            est = it.get("estado") if isinstance(it, dict) else None
+            if est not in ESTADOS_DE_EVIDENCIA:
+                falhas.append(f"{ev}: evidence_required[{i}] sem estado ATENDIDO|PENDENTE")
+                continue
+            if not str(it.get(ESTADOS_DE_EVIDENCIA[est]) or "").strip():
+                falhas.append(f"{ev}: evidence_required[{i}] {est} sem {ESTADOS_DE_EVIDENCIA[est]}")
+            vistos.add(str(it.get("item")))
+        faltam = [x for x in pedidos if x not in vistos]
+        if faltam:
+            falhas.append(f"{ev}: a promocao nao responde a {faltam}, que o ledger exige")
+        pend = [str(it.get("item")) for it in itens if isinstance(it, dict) and it.get("estado") == "PENDENTE"]
+        if p.get("runtime_verified") is True and pend:
+            falhas.append(f"{ev}: runtime_verified true com evidencia PENDENTE {pend}")
+    return falhas
+
+
 def verificar(const, prod_reg, contract_reg, event_reg, ledger, hashes) -> Resultado:
     r = Resultado()
 
@@ -925,6 +994,18 @@ def verificar(const, prod_reg, contract_reg, event_reg, ledger, hashes) -> Resul
         n = sum(1 for e in eventos.values() if e.get("implementation_status") != "IMPLEMENTED")
         r.ok("R0K", f"{n} eventos nao IMPLEMENTED, todos com teste, o que falta e commit medido "
                     f"(--o-que-falta imprime a lista, com o repositorio derivado)")
+
+    # R0M — a promocao passa pelo ledger (CC-53)
+    falhas_m = _rm_falhas(event_reg, ledger)
+    for f in falhas_m:
+        r.add("R0M", ERRO, f)
+    if not falhas_m:
+        impl = [ev for ev, e in eventos.items() if e.get("implementation_status") == "IMPLEMENTED"]
+        pend = sorted({str(it.get("item")) for ev in impl
+                       for it in (_entrada_no_ledger(ledger, ev) or {}).get("promocao", {}).get("evidence_required", [])
+                       if isinstance(it, dict) and it.get("estado") == "PENDENTE"})
+        r.ok("R0M", f"{len(impl)} evento(s) IMPLEMENTED com a promocao registrada no ledger"
+                    + (f"; evidencia ainda PENDENTE: {pend}" if pend else ""))
 
     # R07 — event_type <-> contrato nos dois sentidos
     ida = {ev: eventos[ev].get("contract_id") for ev in eventos}
@@ -1341,6 +1422,51 @@ payload_schema:
             "o repositorio de cada evento deriva do Producer Registry (authority via hosted_in)")
     except Exception as exc:  # pragma: no cover
         diz(False, f"as mutacoes da R0J/R0K nao rodaram: {exc!r}")
+
+    # R0M — a promocao passa pelo ledger (CC-53, caminho A)
+    try:
+        import copy as _cp4
+        _aqui4 = _os.path.dirname(_os.path.abspath(__file__))
+
+        def _ler4(n):
+            with open(_os.path.join(_aqui4, n), "rb") as fh:
+                return _yy.safe_load(fh.read().decode("utf-8"))
+        _evr4, _led4 = _ler4("liceu_event_registry.yaml"), _ler4("liceu_event_reconciliation_ledger.yaml")
+        _alvo = "archimedes.planning.state.authoritative"
+        diz(not _rm_falhas(_evr4, _led4), "R0M: o registry e o ledger REAIS concordam sobre a promocao")
+
+        # o caso de 29/11: IMPLEMENTED no registry, ledger em NOT_DISCOVERED sem promocao
+        _sem = _cp4.deepcopy(_led4)
+        del _sem["P2_5A_minimum_causal_thread"][_alvo]["promocao"]
+        diz(bool(_rm_falhas(_evr4, _sem)), "R0M: IMPLEMENTED com o ledger em NOT_DISCOVERED e ERRO")
+        _orig_rm = globals()["_rm_falhas"]
+        globals()["_rm_falhas"] = lambda e, l: []
+        try:
+            diz(not globals()["_rm_falhas"](_evr4, _sem),
+                "MUTACAO R0M: sem a regra, o ledger ignorado passa em silencio")
+        finally:
+            globals()["_rm_falhas"] = _orig_rm
+
+        # evento de teste promovido sem entrada nenhuma no ledger
+        _ev5 = _cp4.deepcopy(_evr4)
+        _ev5["events"]["cefeida.evidence.published"]["implementation_status"] = "IMPLEMENTED"
+        diz(any("cefeida" in f for f in _rm_falhas(_ev5, _led4)),
+            "R0M: evento de teste IMPLEMENTED cujo ledger esta NOT_DISCOVERED e recusado")
+
+        # item do ledger sem resposta, e PENDENTE sem motivo
+        _m = _cp4.deepcopy(_led4)
+        _m["P2_5A_minimum_causal_thread"][_alvo]["promocao"]["evidence_required"].pop()
+        diz(bool(_rm_falhas(_evr4, _m)), "R0M: item de evidence_required sem resposta e ERRO")
+        _m = _cp4.deepcopy(_led4)
+        _m["P2_5A_minimum_causal_thread"][_alvo]["promocao"]["evidence_required"][-1]["motivo"] = ""
+        diz(bool(_rm_falhas(_evr4, _m)), "R0M: PENDENTE sem motivo e ERRO")
+
+        # runtime_verified true com evidencia pendente: contradicao
+        _m = _cp4.deepcopy(_led4)
+        _m["P2_5A_minimum_causal_thread"][_alvo]["promocao"]["runtime_verified"] = True
+        diz(bool(_rm_falhas(_evr4, _m)), "R0M: runtime_verified true com evidencia PENDENTE e ERRO")
+    except Exception as exc:  # pragma: no cover
+        diz(False, f"as mutacoes da R0M nao rodaram: {exc!r}")
 
     # R0L — uma versao, um conteudo (CC-52), sobre os bytes REAIS do pacote
     try:
