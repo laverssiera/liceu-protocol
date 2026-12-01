@@ -1,6 +1,6 @@
 meta:
   artifact: LICEU_EVENT_RECONCILIATION_LEDGER
-  versao: 0.3.0-semeado
+  versao: 0.4.0
   data: '2026-08-29'
   constitution_version: 1.18.0
   discovery_sha256: 7c3aa2cd14846888b875f9da8cbe4ae823607bf892745bdda52261a43a22e288
@@ -30,6 +30,13 @@ meta:
     P-D-LICEU: a9f3a7acf6a7
   cadeia_auditavel: SOURCE CODE SNAPSHOT -> DISCOVERY GRAPH HASH -> CONSTITUTION HASH -> RECONCILIATION
     LEDGER -> EVENT REGISTRY
+  regra_de_promocao: 'CC-53, decisao do titular de 2026-11-30 (caminho A): o ledger GOVERNA a montante do
+    Event Registry. Evento IMPLEMENTED no registry exige, aqui, o bloco `promocao` do mesmo evento: produtor
+    medido, consumidor medido (lista, vazia se nenhum foi medido), runtime_verified, e cada item de
+    evidence_required com estado ATENDIDO (e referencia) ou PENDENTE (e motivo). O registry_checker (R0M)
+    recusa IMPLEMENTED sem o bloco. Os campos de discovery NAO sao tocados: sao o snapshot gerado em
+    2026-08-29 pelo event_graph_generator 1.1.0, que nao existe em nenhum repositorio hoje e por isso nao
+    pode ser reexecutado. O bloco `promocao` e medicao com recibo; o discovery e o retrato de agosto.'
   constitution_compatibility: 'compativel com 1.12.0: fronteira do ANCHOR precisada, envelope atribuido
     ao CORE, camadas transversais e core_dna acrescentados. Nenhuma capacidade, teto ou contrato alterado.'
 P2_5A_minimum_causal_thread:
@@ -47,6 +54,34 @@ P2_5A_minimum_causal_thread:
     - consumidor de teste
     - prova de durable + replay
     runtime_verified: false
+    promocao:
+      registrada_em: '2026-11-30'
+      recibo: liceu_event_registry.yaml, events.archimedes.planning.state.authoritative.conformance_tests
+        (forma LABORATORIO)
+      produtor_medido:
+      - producer: liceu.archimedes
+        instance: liceu.archimedes#earth-01
+        producer_sha: 854e08271e69150bca4db7a818fffaf5170d2baf
+      consumidor_medido: []
+      consumidor_nota: nenhum consumidor DO EVENTO DE ESTADO foi medido. No laboratorio do CC-50 a CEFEIDA
+        consumiu a PROPOSTA (causation_id = proposta), nao o estado; o estado foi lido de volta do CORE
+        pelo proprio conformance, que nao e consumidor.
+      runtime_verified: false
+      evidence_required:
+      - item: definir schema + SemVer em P2.1
+        estado: ATENDIDO
+        referencia: liceu_contract_registry.yaml, liceu.archimedes.planning-state 2.0.0 (ACTIVE)
+      - item: produtor de teste
+        estado: ATENDIDO
+        referencia: 'LICEU_6.0_CONSTRUTORA_VIRTUAL@4eb07a711a8476bc434aac9b6394966bb07ab2fc:infra/laboratorio/prova-cc50-conformance-elo1.json
+          (C1..C4 e M contra o ARCHIMEDES 854e082, event_id 07f4a66c-4611-5cf8-950e-148197a0ad73)'
+      - item: consumidor de teste
+        estado: PENDENTE
+        motivo: nenhum consumidor do evento de estado medido (ver consumidor_nota)
+      - item: prova de durable + replay
+        estado: PENDENTE
+        motivo: 'o proprio recibo de LABORATORIO declara no campo limite que prova a origem e a integridade
+          do ARQUIVO, nao a execucao verificavel por terceiro; durable e replay nao foram exercitados'
   cefeida.evidence.published:
     discovery_status: NOT_DISCOVERED
     current_producers: []
