@@ -35,6 +35,9 @@ VERIFICACOES
        e a posicao de cada elo da cadeia sao DERIVADAS daqui (CC-41)
   R0K  todo evento nao IMPLEMENTED diz o que falta: qual teste, o que falta,
        medido em qual commit. O repositorio e derivado do Producer Registry
+  R0L  artefato governado cujo CONTEUDO mudou e cuja VERSAO declarada nao
+       mudou e ERRO: o par versao -> sha256 de cada um mora em
+       liceu_versoes_governadas.yaml e e conferido offline, sem git (CC-52)
   R00  integridade do pacote: todo artifact governado presente
   R0E  nenhum artifact governado tem chave duplicada: o YAML fica com a
        ULTIMA e descarta a primeira, SEM ERRO, e a regra perdida nao volta
@@ -63,7 +66,7 @@ import datetime
 
 import yaml
 
-CHECKER_VERSION = "1.10.0"
+CHECKER_VERSION = "1.11.0"
 
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 PRODUCER_ID = re.compile(r"^liceu\.[a-z][a-z0-9-]*$")
@@ -164,6 +167,9 @@ FERRAMENTAL = {
     # primeira regeneracao apagaria a linha em silencio, e o arquivo que
     # gera os vetores de contrato deixaria de ter identidade por byte.
     "liceu_contract_vectors.py": "vetores derivados do payload_schema",
+    # CC-52: o par versao -> sha256 de cada artefato governado. Nao e
+    # governado ele mesmo (nao declara constituicao): e o registro que a R0L le.
+    "liceu_versoes_governadas.yaml": "par versao -> sha256 dos governados (R0L)",
 }
 
 
@@ -183,6 +189,113 @@ def verificar_pacote(diretorio: str) -> Resultado:
         r.add("R00", AVISO, f"ferramental ausente: {sem_ferr}",
               "os gates correspondentes nao podem ser reproduzidos")
     return r
+
+
+# R0L -- UMA VERSAO, UM CONTEUDO (CC-52).
+#
+# Entre 00:52 e 15:44 (UTC) de 30/11 o main carregou um Event Registry com um
+# evento IMPLEMENTED declarando `versao: 1.10.0` -- a mesma string das tags
+# v0.31.0 e v0.32.0, ambas com zero implementados. Quem fixasse "registro de
+# eventos 1.10.0" nao tinha como saber qual conteudo tinha, e dois relatorios
+# independentes contaram errado naquele dia. Medido no historico do main: a
+# mesma string de versao nomeou mais de um conteudo CINCO vezes, em quatro dos
+# cinco artefatos governados.
+#
+# A guarda e sobre CONTEUDO, nao sobre historia: o par versao -> sha256 fica
+# registrado num arquivo do pacote, e quem recebe o pacote instalado, sem git,
+# repete a conferencia com os arquivos na mao.
+ARQ_VERSOES = "liceu_versoes_governadas.yaml"
+CAMPO_DE_VERSAO = {
+    "liceu_constitution.yaml": "versao",
+    "liceu_producer_registry.yaml": "registry_version",
+    "liceu_contract_registry.yaml": "registry_version",
+    "liceu_event_registry.yaml": "versao",
+    "liceu_event_reconciliation_ledger.yaml": "versao",
+}
+
+
+def _linha_de_versao(nome: str, b: bytes):
+    """O match da PRIMEIRA linha `  <campo>: valor` (o meta vem primeiro)."""
+    campo = CAMPO_DE_VERSAO[nome].encode()
+    return re.search(rb"^  " + campo + rb":[ \t]*'?([^'\r\n]+?)'?[ \t]*$", b, re.M)
+
+
+def versao_declarada(nome: str, b: bytes):
+    m = _linha_de_versao(nome, b)
+    return m.group(1).decode("utf-8") if m else None
+
+
+def sha256_sem_versao(nome: str, b: bytes) -> str:
+    """O conteudo com o VALOR da versao apagado: iguala dois arquivos que so
+    diferem na propria versao, para que o bump vazio seja visivel."""
+    m = _linha_de_versao(nome, b)
+    if m:
+        b = b[:m.start(1)] + b"<versao>" + b[m.end(1):]
+    return hashlib.sha256(b).hexdigest()
+
+
+def _rl(mapa: dict, conteudos: dict) -> tuple:
+    """(erros, avisos, oks) da R0L. `conteudos`: nome -> bytes do arquivo."""
+    erros, avisos, oks = [], [], []
+    pares = (mapa or {}).get("pares") or {}
+    for nome in CAMPO_DE_VERSAO:
+        b = conteudos.get(nome)
+        if b is None:
+            continue                       # ausencia e da R00
+        v = versao_declarada(nome, b)
+        if v is None:
+            erros.append(f"{nome}: nao declara {CAMPO_DE_VERSAO[nome]} no meta")
+            continue
+        par = (pares.get(nome) or {}).get(v)
+        sha = hashlib.sha256(b).hexdigest()
+        if not isinstance(par, dict):
+            erros.append(f"{nome}: versao {v} sem par registrado em {ARQ_VERSOES} -- "
+                         f"registre com --registrar-versoes")
+            continue
+        if par.get("sha256") != sha:
+            erros.append(f"{nome}: o conteudo mudou e a versao declarada ({v}) nao -- "
+                         f"registrado {str(par.get('sha256'))[:12]}, arquivo {sha[:12]}. Suba a versao")
+            continue
+        iguais = sorted(ov for ov, op in (pares.get(nome) or {}).items()
+                        if ov != v and isinstance(op, dict)
+                        and op.get("sha256_sem_versao") == sha256_sem_versao(nome, b))
+        if iguais:
+            avisos.append(f"{nome}: versao {v} so difere de {iguais} na propria versao (bump vazio: "
+                          f"permitido, e dito -- ver meta.decisao_bump_vazio)")
+        oks.append(f"{nome} {v}")
+    return erros, avisos, oks
+
+
+def registrar_versoes(diretorio: str) -> list:
+    """Acrescenta o par da versao corrente de cada governado. NUNCA reescreve um
+    par existente: versao ja registrada com outro conteudo e recusa."""
+    import os
+    cam = os.path.join(diretorio, ARQ_VERSOES)
+    with open(cam, "rb") as fh:
+        mapa = yaml.safe_load(fh.read().decode("utf-8"))
+    feitos, recusas = [], []
+    for nome in CAMPO_DE_VERSAO:
+        with open(os.path.join(diretorio, nome), "rb") as fh:
+            b = fh.read()
+        v = versao_declarada(nome, b)
+        par = {"sha256": hashlib.sha256(b).hexdigest(), "sha256_sem_versao": sha256_sem_versao(nome, b)}
+        atual = mapa["pares"].setdefault(nome, {}).get(v)
+        if atual is None:
+            mapa["pares"][nome][v] = par
+            feitos.append(f"{nome} {v}")
+        elif atual["sha256"] != par["sha256"]:
+            recusas.append(f"{nome} {v}: ja registrada com outro conteudo -- suba a versao")
+    if recusas:
+        raise SystemExit("RECUSA: " + "; ".join(recusas))
+    with open(cam, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(CABECALHO_VERSOES)
+        yaml.safe_dump(mapa, fh, allow_unicode=True, sort_keys=False, width=100)
+    return feitos
+
+
+CABECALHO_VERSOES = ("# LICEU 6.0 -- par versao -> sha256 de cada artefato governado (R0L, CC-52).\n"
+                     "# Acrescente com: python liceu_registry_check.py --registrar-versoes\n"
+                     "# Nunca edite um par existente: versao registrada nao muda de conteudo.\n")
 
 
 def gerar_manifest(diretorio: str) -> dict:
@@ -1229,6 +1342,61 @@ payload_schema:
     except Exception as exc:  # pragma: no cover
         diz(False, f"as mutacoes da R0J/R0K nao rodaram: {exc!r}")
 
+    # R0L — uma versao, um conteudo (CC-52), sobre os bytes REAIS do pacote
+    try:
+        _aqui3 = _os.path.dirname(_os.path.abspath(__file__))
+        with open(_os.path.join(_aqui3, ARQ_VERSOES), "rb") as fh:
+            _mapa = _yy.safe_load(fh.read().decode("utf-8"))
+        _cont = {}
+        for _n in CAMPO_DE_VERSAO:
+            with open(_os.path.join(_aqui3, _n), "rb") as fh:
+                _cont[_n] = fh.read()
+        _ev = "liceu_event_registry.yaml"
+        diz(not _rl(_mapa, _cont)[0], "R0L: os cinco governados REAIS conferem com o par registrado")
+
+        # 1. um byte muda, a versao nao
+        _mut = dict(_cont, **{_ev: _cont[_ev] + b"# um byte a mais\n"})
+        diz(bool(_rl(_mapa, _mut)[0]), "R0L: conteudo alterado sem subir a versao e ERRO")
+
+        # a outra metade: sem a regra, o mesmo byte passa em silencio
+        _orig_rl = globals()["_rl"]
+        globals()["_rl"] = lambda mapa, conteudos: ([], [], [])
+        try:
+            diz(not globals()["_rl"](_mapa, _mut)[0],
+                "MUTACAO R0L: sem a regra, o conteudo alterado com a mesma versao passa")
+        finally:
+            globals()["_rl"] = _orig_rl
+
+        # 2. o byte muda E a versao sobe, com o par novo registrado
+        _v = versao_declarada(_ev, _cont[_ev])
+        _novo = _cont[_ev].replace(f"versao: {_v}".encode(), b"versao: 99.0.0", 1) + b"# mudou\n"
+        _m2 = {"pares": {k: dict(v) for k, v in _mapa["pares"].items()}}
+        _m2["pares"][_ev]["99.0.0"] = {"sha256": hashlib.sha256(_novo).hexdigest(),
+                                       "sha256_sem_versao": sha256_sem_versao(_ev, _novo)}
+        diz(not _rl(_m2, dict(_cont, **{_ev: _novo}))[0],
+            "R0L: conteudo alterado COM versao nova registrada passa")
+
+        # 3. bump vazio: so a versao muda -- permitido, e dito (AVISO, nunca silencio)
+        _vazio = _cont[_ev].replace(f"versao: {_v}".encode(), b"versao: 99.0.1", 1)
+        _m3 = {"pares": {k: dict(v) for k, v in _mapa["pares"].items()}}
+        _m3["pares"][_ev]["99.0.1"] = {"sha256": hashlib.sha256(_vazio).hexdigest(),
+                                       "sha256_sem_versao": sha256_sem_versao(_ev, _vazio)}
+        _e3, _a3, _ = _rl(_m3, dict(_cont, **{_ev: _vazio}))
+        diz(not _e3 and any("bump vazio" in x for x in _a3),
+            "R0L: bump vazio nao e ERRO e sai como AVISO (decisao escrita no arquivo de pares)")
+
+        # versao que nao tem par: ERRO, nunca "nada a comparar"
+        _sem = dict(_cont, **{_ev: _cont[_ev].replace(f"versao: {_v}".encode(), b"versao: 0.0.1", 1)})
+        diz(bool(_rl(_mapa, _sem)[0]), "R0L: versao declarada sem par registrado e ERRO")
+
+        # o caso real de 30/11: 1.10.0 com o evento promovido
+        _caso = _cont[_ev].replace(f"versao: {_v}".encode(), b"versao: 1.10.0", 1)
+        _m4 = {"pares": {_ev: {"1.10.0": {"sha256": "f" * 64, "sha256_sem_versao": "f" * 64}}}}
+        diz(bool(_rl(_m4, {_ev: _caso})[0]),
+            "R0L: o caso de 30/11 (1.10.0 com conteudo diferente do registrado) e ERRO")
+    except Exception as exc:  # pragma: no cover
+        diz(False, f"as mutacoes da R0L nao rodaram: {exc!r}")
+
     # os artifacts REAIS do pacote carregam limpos
     import os
     aqui = os.path.dirname(os.path.abspath(__file__))
@@ -1265,7 +1433,14 @@ def main() -> int:
                     help="R0E: prova que a chave duplicada e recusada")
     ap.add_argument("--o-que-falta", action="store_true",
                     help="R0K: para cada evento, o que falta para IMPLEMENTED")
+    ap.add_argument("--registrar-versoes", action="store_true",
+                    help="R0L: registra o par versao -> sha256 da versao corrente de cada governado")
     a = ap.parse_args()
+
+    if a.registrar_versoes:
+        feitos = registrar_versoes(a.package_dir)
+        print("pares registrados: " + (", ".join(feitos) if feitos else "nenhum (todos ja estavam)"))
+        return 0
 
     if a.self_test:
         return _self_test()
@@ -1356,6 +1531,36 @@ def main() -> int:
     r0 = verificar_pacote(a.package_dir)
     r = verificar(const, prod, ctr, evr, led, hashes)
     r.itens = r0.itens + r.itens
+
+    # R0L — uma versao, um conteudo. Le os BYTES de cada governado no pacote.
+    rl = Resultado()
+    try:
+        with open(_os.path.join(a.package_dir, ARQ_VERSOES), "rb") as fh:
+            mapa_v = yaml.safe_load(fh.read().decode("utf-8"))
+    except OSError:
+        mapa_v = None
+        rl.add("R0L", ERRO, f"{ARQ_VERSOES} ausente: nenhuma versao tem conteudo registrado")
+    if mapa_v is not None:
+        conteudos = {}
+        for nome, cam in (("liceu_constitution.yaml", a.constitution),
+                          ("liceu_producer_registry.yaml", a.producers),
+                          ("liceu_contract_registry.yaml", a.contracts),
+                          ("liceu_event_registry.yaml", a.events),
+                          ("liceu_event_reconciliation_ledger.yaml", a.ledger)):
+            try:
+                with open(cam, "rb") as fh:
+                    conteudos[nome] = fh.read()
+            except OSError:
+                pass
+        e_l, av_l, ok_l = _rl(mapa_v, conteudos)
+        for m in e_l:
+            rl.add("R0L", ERRO, m)
+        for m in av_l:
+            rl.add("R0L", AVISO, m)
+        if not e_l:
+            rl.ok("R0L", f"{len(ok_l)} governados: o conteudo e o registrado para a versao que cada "
+                         f"um declara ({', '.join(ok_l)})")
+    r.itens = r.itens + rl.itens
 
     for regra, nivel, msg, det in r.itens:
         marca = {"OK": "OK   ", ERRO: "ERRO ", AVISO: "AVISO"}[nivel]
