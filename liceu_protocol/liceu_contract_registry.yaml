@@ -1,6 +1,6 @@
 meta:
   artifact: LICEU_CONTRACT_REGISTRY
-  registry_version: 2.17.0
+  registry_version: 2.18.0
   fase: P2.1
   data: '2026-08-29'
   constitution_version: 1.18.0
@@ -28,6 +28,10 @@ meta:
     por decisao: exigir forcaria preenchimento, e preenchimento sob pressao produz referencia inventada.
     Ausencia honesta e melhor que referencia falsa.'
   indexacao: contract_id -> contract_version -> definicao
+  changelog_2_18_0: 'MINOR do registry (CC-54, 2026-11-30): lineage_chain.colisoes_sancionadas. O R11
+    acusava "elo 5 proibe campo ja exigido a montante" e, na linha seguinte, explicava que era esperado --
+    a mesma frase se a colisao fosse legitima ou defeito. Agora cada colisao legitima e uma entrada com
+    motivo, data e quem decidiu; o R11 da OK citando a decisao e ERRO para qualquer outra.'
   changelog_2_17_0: 'MINOR do registry (CC-41, 2026-11-30): o estado de implementacao sai da
     PROSA (meta.status dizia "0/7 implementados" -- texto livre, nao lido por maquina, e ja
     falso: em 2026-11-29 o 7 nao correspondia a nenhuma contagem das chaves) e vira o campo
@@ -2307,3 +2311,11 @@ lineage_chain:
     - execution_id
     proibido:
     - decision_id
+  colisoes_sancionadas:
+  - elo: 5
+    evento: opera.execution.created
+    campo: decision_id
+    motivo: 'o decision_id e a decisao cognitiva do JOHN (emitido no elo 3 e exigido tambem no elo 4) e nao
+      se propaga para a execucao: o OPERA nao decide, e a execucao referencia a autorizacao, nao o campo'
+    decidida_em: '2026-11-30'
+    decidida_por: titular
