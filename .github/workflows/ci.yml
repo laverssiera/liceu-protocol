@@ -61,6 +61,12 @@ jobs:
       - name: Vetores de contrato (self-test)
         run: python liceu_contract_vectors.py --self-test
 
+      # GX-07: referencia nao HABILITADA nao sustenta veredito conclusivo. O
+      # self-test carrega as duas metades da mutacao: (a) INDETERMINADA recusa
+      # o conclusivo; (b) sem a guarda, o mesmo parecer sai conclusivo.
+      - name: Estado da referencia (self-test)                  # esperado: 23/23
+        run: python liceu_referencia.py --self-test
+
   package:
     name: pip install . e MANIFEST no pacote instalado
     runs-on: ubuntu-latest
