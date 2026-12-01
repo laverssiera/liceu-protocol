@@ -1,0 +1,38 @@
+# LICEU 6.0 -- par versao -> sha256 de cada artefato governado (R0L, CC-52).
+# Acrescente com: python liceu_registry_check.py --registrar-versoes
+# Nunca edite um par existente: versao registrada nao muda de conteudo.
+meta:
+  artefato: LICEU_VERSOES_GOVERNADAS
+  regra: 'Uma versao, um conteudo (R0L, CC-52). Para cada artefato governado, o par versao declarada ->
+    sha256 dos bytes do arquivo naquela versao. O registry_checker recusa o pacote em que o arquivo declara
+    uma versao cujo par registrado tem outro sha256. A conferencia e OFFLINE: nao depende de git, de rede
+    nem de a CI ter rodado antes.'
+  decisao_bump_vazio: 'Subir a versao sem mudar mais nada NAO e defeito e NAO e erro: e permitido e sai
+    como AVISO, porque o sha256_sem_versao (o arquivo com o valor da versao apagado) e igual ao de outra
+    versao registrada. Decidido em 2026-11-30 (CC-52): o silencio e que nao vale.'
+  achado_de_origem: 'Medido no historico do main em 2026-11-30, a mesma string de versao nomeou mais de
+    um conteudo CINCO vezes, em quatro dos cinco governados: event registry 1.10.0 (5 conteudos, 2026-10-12
+    a 2026-11-29) e 1.6.0 (2); contract registry 2.15.0 (4); producer registry 1.4.0 (6); ledger 0.3.0-semeado
+    (3). So a constituicao nunca reutilizou versao. Os pares abaixo comecam nas versoes correntes desta
+    data; os anteriores nao sao registrados porque nao tem conteudo unico.'
+pares:
+  liceu_constitution.yaml:
+    1.18.0:
+      sha256: 29b95fb1b72e3dd26f839bdc5bc103c98cc064c7af8d13c00cdeff3f85726d62
+      sha256_sem_versao: 3ff4ad86ed8d4ba811061eb3e45aef2c4b1b9dbf2e896c1d61e9a7744b4c747d
+  liceu_producer_registry.yaml:
+    1.5.0:
+      sha256: 0200f6d86150617b848f09a0324e700b98772359f305cfe3ac9a6a08ddea894d
+      sha256_sem_versao: 67ddaff2ed21009d9beaef485e6d56710e56e4e61044f9e841f2412d28036590
+  liceu_contract_registry.yaml:
+    2.17.0:
+      sha256: ffa037d04db2ebc1c6f7268f6f4e743181bfe7e75db2051c279dd1b93bcbf475
+      sha256_sem_versao: c53db6ba7557ac03af5d9df835d73206739d8506ff66f883971ecf125a8b1ce4
+  liceu_event_registry.yaml:
+    1.11.0:
+      sha256: e365c817f14fd5e5846b9600fbf767b2f5ff778379783a7134c71c2e4ecb7f49
+      sha256_sem_versao: bea752bc5cb1bbaa43dc7891c6b990fd9ed8fc613271f76ecbf251ebadbd9814
+  liceu_event_reconciliation_ledger.yaml:
+    0.3.0-semeado:
+      sha256: 7f5e37c31cb2643f83480855a8f595c169c3f268946d5eb28422881a740c91d9
+      sha256_sem_versao: e52088b8e2894c387e8608644727049bbd27f8632c3664f3adea99b7f299f771
