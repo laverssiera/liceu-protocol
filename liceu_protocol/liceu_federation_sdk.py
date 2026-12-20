@@ -142,7 +142,7 @@ import datetime
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-SDK_VERSION = "0.7.0"
+SDK_VERSION = "0.8.0"
 
 # Variaveis canonicas. Aliases sao PROIBIDOS: ARCHIMEDES aceitava
 # FEDERATION_API_URL / CANONICAL_SERVICE_SECRET, que nenhum outro monolito
@@ -493,7 +493,8 @@ class FederationClient:
                        lineage: dict | None = None,
                        observed_at: str | None = None,
                        event_id: str | None = None,
-                       decisao: "Decisao | None" = None) -> dict:
+                       decisao: "Decisao | None" = None,
+                       scale: str | None = None) -> dict:
         cfg = self.cfg
         ct = self.resolver.resolve(contract_id, cfg)
 
@@ -538,6 +539,23 @@ class FederationClient:
                     f"{ct['event_type']}: "
                     f"{ct['forbidden_envelope_fields'][k].strip().splitlines()[0]}")
             env[k] = v
+
+        # A ESCALA do fato (CC-08, contract registry 3.0.0). Vem do argumento
+        # `scale=` ou, pela rota que o HUB ja usa, de lineage["scale"]. Os dois
+        # e diferentes e erro: o SDK nao escolhe entre duas escalas. Nenhuma e
+        # erro ANTES da rede -- o SDK nao aplica default, porque LOCAL inventado
+        # e subdeclaracao silenciosa e o default pertence a normalizacao do CORE.
+        via_lin = (lineage or {}).get("scale")
+        if scale is not None and via_lin is not None and scale != via_lin:
+            raise ConformanceError(
+                f"scale={scale!r} e lineage['scale']={via_lin!r} divergem: "
+                f"um fato, uma escala")
+        escala = scale if scale is not None else via_lin
+        if escala in (None, ""):
+            raise ConformanceError(
+                f"{cfg.producer_id} publicou {ct['event_type']} sem scale: desde o "
+                f"contract registry 3.0.0 o fato declara a propria escala (CC-08)")
+        env["scale"] = escala
 
         # A epoca da DECISAO entra antes do fingerprint, que cobre o envelope
         # inteiro: colada depois, o fingerprint mentiria sobre o que saiu.
@@ -890,7 +908,7 @@ def _self_test() -> int:
               "recommended_alternative_id": "A", "confidence": 0.8,
               "rationale": [{"factor": "c", "weight": 1}],
               "evidence_refs": ["e1"], "method_version": "test-method/0.0", "dissent": {"contributing_domains": ["cefeida"], "unanimous": True}},
-             "art-1", lineage={"causation_id": "c1", "decision_id": "d1"}))
+             "art-1", lineage={"causation_id": "c1", "decision_id": "d1", "scale": "LOCAL"}))
 
     # -- lineage proibido ---------------------------------------------------
     caso("JOHN tenta emitir governance_decision_id -> rejeita", False,
@@ -911,7 +929,30 @@ def _self_test() -> int:
               "recommended_alternative_id": "Z", "confidence": 0.8,
               "rationale": [{"factor": "c", "weight": 1}],
               "evidence_refs": ["e1"], "method_version": "test-method/0.0", "dissent": {"contributing_domains": ["cefeida"], "unanimous": True}},
-             "art-3", lineage={"causation_id": "c1", "decision_id": "d1"}))
+             "art-3", lineage={"causation_id": "c1", "decision_id": "d1", "scale": "LOCAL"}))
+
+    # -- escala do fato (CC-08) ------------------------------------------------
+    _rec_ok = {"alternatives": [{"alternative_id": "A", "summary": "x"},
+                                {"alternative_id": "B", "summary": "y"}],
+               "recommended_alternative_id": "A", "confidence": 0.8,
+               "rationale": [{"factor": "c", "weight": 1}],
+               "evidence_refs": ["e1"], "method_version": "test-method/0.0",
+               "dissent": {"contributing_domains": ["cefeida"], "unanimous": True}}
+    caso("ESCALA: JOHN publica sem scale -> rejeita ANTES da rede, sem default LOCAL", False,
+         lambda: cli.publish("liceu.john.recommendation", _rec_ok, "art-esc-1",
+                             lineage={"causation_id": "c1", "decision_id": "d1"}))
+    caso("ESCALA: scale= e lineage['scale'] divergem -> rejeita", False,
+         lambda: cli.build_envelope("liceu.john.recommendation", _rec_ok, "art-esc-2",
+                                    lineage={"causation_id": "c1", "decision_id": "d1",
+                                             "scale": "LOCAL"}, scale="REGIONAL"))
+    _env_esc = cli.build_envelope("liceu.john.recommendation", _rec_ok, "art-esc-3",
+                                  lineage={"causation_id": "c1", "decision_id": "d1"},
+                                  scale="REGIONAL")
+    caso("ESCALA: scale= chega ao envelope e entra no fingerprint", True,
+         lambda: None if (_env_esc.get("scale") == "REGIONAL"
+                          and _env_esc["envelope_fingerprint"] == envelope_fingerprint(
+                              {k: v for k, v in _env_esc.items() if k != "envelope_fingerprint"}))
+         else (_ for _ in ()).throw(ConformanceError("scale fora do envelope ou do fingerprint")))
 
     # -- caminho feliz -------------------------------------------------------
     resultado: dict = {}
@@ -923,7 +964,7 @@ def _self_test() -> int:
              "recommended_alternative_id": "A", "confidence": 0.82,
              "rationale": [{"factor": "perdas", "weight": 0.6}],
              "evidence_refs": ["ev-cefeida-1"], "method_version": "test-method/0.0", "dissent": {"contributing_domains": ["cefeida"], "unanimous": True}},
-            "art-ok", lineage={"causation_id": "c-cefeida-1", "decision_id": "d1"})
+            "art-ok", lineage={"causation_id": "c-cefeida-1", "decision_id": "d1", "scale": "LOCAL"})
         resultado["r"] = r
 
     caso("JOHN publica recomendacao valida", True, feliz)
@@ -967,7 +1008,7 @@ def _self_test() -> int:
               "recommended_alternative_id": "A", "confidence": 0.8,
               "rationale": [{"factor": "c", "weight": 1}],
               "evidence_refs": ["e1"], "method_version": "test-method/0.0", "dissent": {"contributing_domains": ["cefeida"], "unanimous": True}},
-             "art-4", lineage={"causation_id": "c1", "decision_id": "d1"}))
+             "art-4", lineage={"causation_id": "c1", "decision_id": "d1", "scale": "LOCAL"}))
 
     # -- registry local nao e autoridade -------------------------------------
     cli_off = FederationClient(cfg, ContractResolver(cr, None), conf, cr,
@@ -980,7 +1021,7 @@ def _self_test() -> int:
               "recommended_alternative_id": "A", "confidence": 0.8,
               "rationale": [{"factor": "c", "weight": 1}],
               "evidence_refs": ["e1"], "method_version": "test-method/0.0", "dissent": {"contributing_domains": ["cefeida"], "unanimous": True}},
-             "art-5", lineage={"causation_id": "c1", "decision_id": "d1"}))
+             "art-5", lineage={"causation_id": "c1", "decision_id": "d1", "scale": "LOCAL"}))
 
 
     # -- leitura canonica (SDK 0.2.0) ---------------------------------------
@@ -1030,7 +1071,7 @@ def _self_test() -> int:
              "recommended_alternative_id": "A", "confidence": 0.8,
              "rationale": [{"factor": "c", "weight": 1}],
              "evidence_refs": ["e1"], "method_version": "test-method/0.0", "dissent": {"contributing_domains": ["cefeida"], "unanimous": True}},
-            "art-read", lineage={"causation_id": "c1", "decision_id": "d1"})
+            "art-read", lineage={"causation_id": "c1", "decision_id": "d1", "scale": "LOCAL"})
         v = cli_r.verify_persistence(res)
         if not v.persisted:
             raise ReadError(v.motivo)
@@ -1086,7 +1127,7 @@ def _self_test() -> int:
              "recommended_alternative_id": "A", "confidence": 0.8,
              "rationale": [{"factor": "c", "weight": 1}],
              "evidence_refs": ["e1"], "method_version": "test-method/0.0", "dissent": {"contributing_domains": ["cefeida"], "unanimous": True}},
-            artifact, lineage={"causation_id": "c1", "decision_id": "d1"})
+            artifact, lineage={"causation_id": "c1", "decision_id": "d1", "scale": "LOCAL"})
 
     r1 = _pub(None, "art-t1")
     r2 = _pub(None, "art-t2")
@@ -1139,7 +1180,7 @@ def _self_test() -> int:
              "recommended_alternative_id": "A", "confidence": 0.8,
              "rationale": [{"factor": "c", "weight": 1}],
              "evidence_refs": ["e1"], "method_version": "test-method/0.0", "dissent": {"contributing_domains": ["cefeida"], "unanimous": True}},
-            "art-col", lineage={"causation_id": "c1", "decision_id": "d1"})
+            "art-col", lineage={"causation_id": "c1", "decision_id": "d1", "scale": "LOCAL"})
 
     colidir["ativo"] = True
     caso("409 do CORE -> CollisionError, nao sucesso", False, _pub_c)
@@ -1186,7 +1227,7 @@ def _self_test() -> int:
              "recommended_alternative_id": "A", "confidence": 0.8,
              "rationale": [{"factor": "c", "weight": 1}],
              "evidence_refs": ["e1"], "method_version": "test-method/0.0", "dissent": {"contributing_domains": ["cefeida"], "unanimous": True}},
-            artifact, lineage={"causation_id": "c1", "decision_id": "d1"}, **kw)
+            artifact, lineage={"causation_id": "c1", "decision_id": "d1", "scale": "LOCAL"}, **kw)
 
     ra = _rec("art-id-1")
     rb = _rec("art-id-1")
@@ -1207,7 +1248,7 @@ def _self_test() -> int:
          "recommended_alternative_id": "A", "confidence": 0.8,
          "rationale": [{"factor": "c", "weight": 1}],
          "evidence_refs": ["e1"], "method_version": "test-method/0.0", "dissent": {"contributing_domains": ["cefeida"], "unanimous": True}},
-        "art-id-1", lineage={"causation_id": "c1", "decision_id": "d1"})
+        "art-id-1", lineage={"causation_id": "c1", "decision_id": "d1", "scale": "LOCAL"})
     ok_conteudo = rd_env["event_id"] == ra.event_id and rd_env["payload_hash"] != ra.envelope["payload_hash"]
     resultados.append(("identidade nao depende do conteudo", ok_conteudo))
     print(f"  [{'OK  ' if ok_conteudo else 'FALHA'}] identidade   "
@@ -1256,7 +1297,7 @@ def _self_test() -> int:
              "recommended_alternative_id": "A", "confidence": 0.8,
              "rationale": [{"factor": "c", "weight": 1}],
              "evidence_refs": ["e1"], "method_version": "test-method/0.0", "dissent": {"contributing_domains": ["cefeida"], "unanimous": True}},
-            artifact, lineage={"causation_id": "c1", "decision_id": "d1"})
+            artifact, lineage={"causation_id": "c1", "decision_id": "d1", "scale": "LOCAL"})
 
     g1 = _g("art-g")
     g2 = _g("art-g")
@@ -1286,7 +1327,7 @@ def _self_test() -> int:
          "recommended_alternative_id": "A", "confidence": 0.8,
          "rationale": [{"factor": "c", "weight": 1}],
          "evidence_refs": ["e1"], "method_version": "test-method/0.0", "dissent": {"contributing_domains": ["cefeida"], "unanimous": True}},
-        "art-old", lineage={"causation_id": "c1", "decision_id": "d1"})
+        "art-old", lineage={"causation_id": "c1", "decision_id": "d1", "scale": "LOCAL"})
     ok_unknown = r_old.idempotent is None and r_old.outcome == "UNKNOWN"
     resultados.append(("servidor sem corpo -> outcome UNKNOWN, nao PUBLISHED", ok_unknown))
     print(f"  [{'OK  ' if ok_unknown else 'FALHA'}] fail-closed  "
@@ -1322,7 +1363,7 @@ def _self_test() -> int:
            "rationale": [{"factor": "c", "weight": 1}],
            "evidence_refs": ["e1"], "method_version": "test-method/0.0",
            "dissent": {"contributing_domains": ["cefeida"], "unanimous": True}}
-    lin = {"causation_id": "c1", "decision_id": "d1"}
+    lin = {"causation_id": "c1", "decision_id": "d1", "scale": "LOCAL"}
 
     d1 = cli_a.decisao()
     env_d = cli_a.build_envelope("liceu.john.recommendation", rec, "art-epoca", lineage=lin, decisao=d1)

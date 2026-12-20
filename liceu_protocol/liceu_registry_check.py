@@ -44,6 +44,14 @@ VERIFICACOES
        produtor medido, consumidor medido, runtime_verified e cada item de
        evidence_required ATENDIDO (com referencia) ou PENDENTE (com motivo).
        O ledger governa a montante (titular, 2026-11-30, CC-53 caminho A)
+  R0N  a cadeia carrega UMA escala (CC-08): `scale` e obrigatorio no
+       envelope_baseline; escala_canonica do Contract Registry == niveis de
+       federation_scale da Constituicao, na mesma ordem; todo campo `scale`
+       de payload usa essa escada; todo valor de territorial_scope tem
+       entrada na traducao (null = pendente do titular, sai como AVISO)
+  R0O  o teto de cada produtor e computado, nao prosa (CC-08):
+       teto_externo <= teto_interno <= scale_max, com NENHUM = degrau zero
+       e so nos tetos
   R00  integridade do pacote: todo artifact governado presente
   R0E  nenhum artifact governado tem chave duplicada: o YAML fica com a
        ULTIMA e descarta a primeira, SEM ERRO, e a regra perdida nao volta
@@ -72,7 +80,7 @@ import datetime
 
 import yaml
 
-CHECKER_VERSION = "1.13.0"
+CHECKER_VERSION = "1.14.0"
 
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 PRODUCER_ID = re.compile(r"^liceu\.[a-z][a-z0-9-]*$")
@@ -637,6 +645,90 @@ def _rm_falhas(event_reg: dict, ledger: dict) -> list:
 CAMPOS_DA_SANCAO = ("elo", "evento", "campo", "motivo", "decidida_em", "decidida_por")
 
 
+# ---------------------------------------------------------------------------
+# R0N / R0O -- ESCALA (CC-08, decisoes do titular de 2026-12-20: escada
+# canonica `scale`, no ENVELOPE, NENHUM como degrau zero dos tetos).
+# ---------------------------------------------------------------------------
+
+def _rn_falhas(const: dict, contract_reg: dict) -> tuple:
+    """(erros, avisos) da R0N."""
+    erros, avisos = [], []
+    ec = contract_reg.get("escala_canonica")
+    if not isinstance(ec, dict) or not ec.get("degraus"):
+        return ["Contract Registry sem escala_canonica.degraus: a cadeia nao declara qual escada carrega"], []
+    degraus = list(ec["degraus"])
+    base = (contract_reg.get("envelope_baseline") or {}).get("sempre_obrigatorios") or []
+    if "scale" not in base:
+        erros.append("envelope_baseline.sempre_obrigatorios nao exige `scale`: "
+                     "os elos 2 a 5 nao tem onde carregar a escala")
+    niveis = (((const.get("global") or {}).get("federation_scale") or {}).get("niveis") or [])
+    da_lei = [n.get("valor") for n in sorted(niveis, key=lambda n: n.get("ordem", 0))]
+    if degraus != da_lei:
+        erros.append(f"escala_canonica.degraus {degraus} != federation_scale da Constituicao {da_lei}")
+    for cid, versoes in (contract_reg.get("contracts") or {}).items():
+        for v, d in (versoes or {}).items():
+            props = ((d or {}).get("payload_schema") or {}).get("properties") or {}
+            enum = (props.get("scale") or {}).get("enum")
+            if enum is not None and list(enum) != degraus:
+                erros.append(f"{cid}@{v}: payload.scale usa {list(enum)}, nao a escada canonica")
+    trad = ec.get("traducao_territorial_scope") or {}
+    vistos = set()
+    for cid, versoes in (contract_reg.get("contracts") or {}).items():
+        for v, d in (versoes or {}).items():
+            props = ((d or {}).get("payload_schema") or {}).get("properties") or {}
+            for p in (props.get("territorial_scope"),
+                      ((props.get("requested_scope") or {}).get("properties") or {}).get("territorial_scope")):
+                for val in ((p or {}).get("enum") or []):
+                    vistos.add(val)
+    for val in sorted(vistos):
+        if val not in trad:
+            erros.append(f"territorial_scope {val} sem entrada em traducao_territorial_scope")
+        elif trad[val] is None:
+            avisos.append(f"territorial_scope {val} sem traducao decidida (pendente do titular): "
+                          f"fato com {val} e recusado pela conformidade")
+        elif trad[val] not in degraus:
+            erros.append(f"territorial_scope {val} traduz para {trad[val]!r}, fora da escada")
+    agreg = ((ec.get("regra_de_descida") or {}).get("contratos_de_agregacao") or [])
+    for cid in agreg:
+        if cid not in (contract_reg.get("contracts") or {}):
+            erros.append(f"contrato de agregacao {cid} nao existe no Contract Registry")
+    return erros, avisos
+
+
+def _ro_falhas(prod_reg: dict, contract_reg: dict) -> list:
+    """Erros da R0O: o invariante dos tetos, computado."""
+    ec = contract_reg.get("escala_canonica") or {}
+    degraus = list(ec.get("degraus") or [])
+    zero = (ec.get("degrau_zero") or {}).get("valor")
+    if not degraus:
+        return ["sem escala_canonica: o invariante dos tetos nao e computavel"]
+
+    def ordem(v, pode_zero):
+        if pode_zero and zero is not None and v == zero:
+            return 0
+        return degraus.index(v) + 1 if v in degraus else None
+
+    out = []
+    for pid, pv in sorted((prod_reg.get("producers") or {}).items()):
+        t = (pv or {}).get("teto")
+        if not isinstance(t, dict):
+            out.append(f"{pid}: sem bloco teto")
+            continue
+        o_ext = ordem(t.get("teto_externo"), True)
+        o_int = ordem(t.get("teto_interno"), True)
+        o_max = ordem(t.get("scale_max"), False)
+        for nome, o in (("teto_externo", o_ext), ("teto_interno", o_int), ("scale_max", o_max)):
+            if o is None:
+                out.append(f"{pid}: {nome} {t.get(nome)!r} fora da escada"
+                           + (" (NENHUM so vale nos tetos)" if nome == "scale_max" else ""))
+        if None in (o_ext, o_int, o_max):
+            continue
+        if not (o_ext <= o_int <= o_max):
+            out.append(f"{pid}: teto_externo {t['teto_externo']} <= teto_interno {t['teto_interno']} "
+                       f"<= scale_max {t['scale_max']} nao vale")
+    return out
+
+
 def _r11_colisoes(cadeia, eventos, versoes_por_id, sancionadas) -> list:
     """[(nivel, msg)] das colisoes exigido-a-montante x proibido-a-jusante."""
     validas, out = {}, []
@@ -1050,6 +1142,27 @@ def verificar(const, prod_reg, contract_reg, event_reg, ledger, hashes) -> Resul
                        if isinstance(it, dict) and it.get("estado") == "PENDENTE"})
         r.ok("R0M", f"{len(impl)} evento(s) IMPLEMENTED com a promocao registrada no ledger"
                     + (f"; evidencia ainda PENDENTE: {pend}" if pend else ""))
+
+    # R0N — uma escala na cadeia (CC-08)
+    erros_n, avisos_n = _rn_falhas(const, contract_reg)
+    for f in erros_n:
+        r.add("R0N", ERRO, f)
+    for f in avisos_n:
+        r.add("R0N", AVISO, f)
+    if not erros_n:
+        r.ok("R0N", f"scale obrigatorio no envelope; escada canonica == Constituicao "
+                    f"({len((contract_reg.get('escala_canonica') or {}).get('degraus') or [])} degraus)")
+
+    # R0O — o teto de cada produtor, computado (CC-08)
+    falhas_o = _ro_falhas(prod_reg, contract_reg)
+    for f in falhas_o:
+        r.add("R0O", ERRO, f)
+    if not falhas_o:
+        n = len(prod_reg.get("producers") or {})
+        nenhum = sum(1 for pv in (prod_reg.get("producers") or {}).values()
+                     if (pv.get("teto") or {}).get("teto_externo") == "NENHUM")
+        r.ok("R0O", f"{n} de {n} produtores com teto_externo <= teto_interno <= scale_max "
+                    f"(NENHUM como degrau zero em {nenhum})")
 
     # R07 — event_type <-> contrato nos dois sentidos
     ida = {ev: eventos[ev].get("contract_id") for ev in eventos}
@@ -1603,6 +1716,59 @@ payload_schema:
             "R0L: o caso de 30/11 (1.10.0 com conteudo diferente do registrado) e ERRO")
     except Exception as exc:  # pragma: no cover
         diz(False, f"as mutacoes da R0L nao rodaram: {exc!r}")
+
+    # R0N / R0O — escala (CC-08), sobre os artifacts REAIS e com as metades negativas
+    try:
+        import copy as _cp5
+        _aqui5 = _os.path.dirname(_os.path.abspath(__file__))
+
+        def _ler5(n):
+            with open(_os.path.join(_aqui5, n), "rb") as fh:
+                return _yy.safe_load(fh.read().decode("utf-8"))
+        _c5, _cr5, _pr5 = (_ler5("liceu_constitution.yaml"), _ler5("liceu_contract_registry.yaml"),
+                           _ler5("liceu_producer_registry.yaml"))
+        diz(not _rn_falhas(_c5, _cr5)[0], "R0N: o registry REAL carrega uma escala, a da Constituicao")
+        diz(not _ro_falhas(_pr5, _cr5), "R0O: os tetos REAIS dos dezesseis produtores fecham o invariante")
+
+        _m = _cp5.deepcopy(_cr5)
+        _m["envelope_baseline"]["sempre_obrigatorios"].remove("scale")
+        diz(bool(_rn_falhas(_c5, _m)[0]), "R0N: envelope sem `scale` obrigatorio e ERRO")
+        _orig_rn = globals()["_rn_falhas"]
+        globals()["_rn_falhas"] = lambda c, cr: ([], [])
+        try:
+            diz(not globals()["_rn_falhas"](_c5, _m)[0],
+                "MUTACAO R0N: sem a regra, o envelope sem escala passa em silencio")
+        finally:
+            globals()["_rn_falhas"] = _orig_rn
+        _m = _cp5.deepcopy(_cr5)
+        _m["escala_canonica"]["degraus"] = ["SITE", "REGION", "TERRITORY", "CONTINENTAL", "PLANETARY"]
+        diz(bool(_rn_falhas(_c5, _m)[0]), "R0N: a outra escada como canonica diverge da Constituicao e e ERRO")
+        _m = _cp5.deepcopy(_cr5)
+        del _m["escala_canonica"]["traducao_territorial_scope"]["REGION"]
+        diz(bool(_rn_falhas(_c5, _m)[0]), "R0N: territorial_scope sem entrada na traducao e ERRO")
+        diz(any("TERRITORY" in a for a in _rn_falhas(_c5, _cr5)[1]),
+            "R0N: TERRITORY sem traducao decidida sai como AVISO, nunca em silencio")
+
+        # o caso do cartao: o JURIDICOTECH (liceu.legal, scale_max REGIONAL) com teto CONTINENTAL
+        _m = _cp5.deepcopy(_pr5)
+        _m["producers"]["liceu.legal"]["teto"]["teto_interno"] = "CONTINENTAL"
+        diz(any("liceu.legal" in f for f in _ro_falhas(_m, _cr5)),
+            "R0O: liceu.legal com teto_interno CONTINENTAL acima do scale_max REGIONAL e ERRO")
+        _orig_ro = globals()["_ro_falhas"]
+        globals()["_ro_falhas"] = lambda p, cr: []
+        try:
+            diz(not globals()["_ro_falhas"](_m, _cr5),
+                "MUTACAO R0O: sem a regra, o teto acima do mandato passa em silencio")
+        finally:
+            globals()["_ro_falhas"] = _orig_ro
+        _m = _cp5.deepcopy(_pr5)
+        _m["producers"]["liceu.legal"]["teto"]["scale_max"] = "NENHUM"
+        diz(bool(_ro_falhas(_m, _cr5)), "R0O: NENHUM como scale_max e ERRO (degrau zero so nos tetos)")
+        _m = _cp5.deepcopy(_pr5)
+        _m["producers"]["liceu.opera"]["teto"]["teto_externo"] = "REGIONAL"
+        diz(bool(_ro_falhas(_m, _cr5)), "R0O: teto_externo acima do teto_interno e ERRO")
+    except Exception as exc:  # pragma: no cover
+        diz(False, f"as mutacoes da R0N/R0O nao rodaram: {exc!r}")
 
     # os artifacts REAIS do pacote carregam limpos
     import os
