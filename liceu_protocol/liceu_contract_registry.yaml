@@ -1,6 +1,6 @@
 meta:
   artifact: LICEU_CONTRACT_REGISTRY
-  registry_version: 2.18.0
+  registry_version: 3.0.0
   fase: P2.1
   data: '2026-08-29'
   constitution_version: 1.18.0
@@ -118,10 +118,63 @@ envelope_baseline:
   - payload_hash
   - envelope_fingerprint
   - emitted_at
+  - scale
   nota: 'observed_at e obrigatorio apenas para fatos observacionais (CEFEIDA). causation_id e obrigatorio
     a partir do 2o elo da cadeia.
 
     '
+  nota_scale: 'scale entra no envelope em 3.0.0 (CC-08, decisao do titular de 2026-12-20: escada
+    canonica e `scale`, e o campo mora no ENVELOPE, nao no payload dos quatro contratos a jusante).
+    MAJOR do registry e nao MINOR, pela propria compatibility_policy: campo obrigatorio adicionado.
+    Exigido so em PUBLICACAO. Em leitura do Event Store o fato historico tem scale = null e continua
+    legivel (Constituicao, federation_scale.relacao_com_scope.eventos_historicos): o validador NAO
+    infere o valor de `scope` nem aplica o default LOCAL, que pertence a normalizacao do servidor.'
+escala_canonica:
+  campo: scale
+  fonte: liceu_constitution.yaml#/global/federation_scale (ordem e valores)
+  decidida_em: '2026-12-20'
+  decidida_por: titular
+  degraus:
+  - LOCAL
+  - REGIONAL
+  - CONTINENTAL
+  - GLOBAL
+  - CIVILIZACIONAL
+  - INTERPLANETARIA
+  degrau_zero:
+    valor: NENHUM
+    vale_para: [teto_externo, teto_interno]
+    regra: 'NENHUM e o degrau abaixo de LOCAL e so existe nos tetos do Producer Registry, para que o
+      invariante teto_externo <= teto_interno <= scale_max seja computavel numa comparacao (R0O). Fato
+      nenhum carrega scale NENHUM: o envelope so aceita os seis degraus.'
+    decidida_em: '2026-12-20'
+    decidida_por: titular
+  traducao_territorial_scope:
+    regra: '`territorial_scope` e rotulo geografico do pedido e do elo 1; a escala que a cadeia carrega
+      e `scale`. A conversao mora AQUI e em nenhum outro lugar. Num fato que traz os dois, o
+      territorial_scope traduzido tem de ser IGUAL ao scale do envelope.'
+    SITE: LOCAL
+    REGION: REGIONAL
+    CONTINENTAL: CONTINENTAL
+    PLANETARY: GLOBAL
+    TERRITORY: null
+    procedencia:
+      PLANETARY: 'Constituicao, federation_scale.vocabulario_rejeitado.planetary: SINONIMO DE GLOBAL,
+        decidido em 2026-08-29'
+      TERRITORY: 'PENDENTE DO TITULAR. Sem contraparte decidida: fato com TERRITORY e recusado (fail-closed)
+        ate a decisao, em vez de traduzido por palpite.'
+  regra_de_descida:
+    id: ESCALA_NAO_SOBE_SILENCIOSAMENTE
+    fonte: liceu_constitution.yaml#/global/federation_scale/invariante_de_propagacao
+    regra: 'a escala do fato produzido <= a escala do fato que o causou (causation_id). Uma cadeia nao
+      ganha alcance ao descer: se o elo 0 pediu LOCAL, o elo 5 nao executa CONTINENTAL.'
+    excecao_agregacao: 'so sobe o contrato que declara as origens agregadas; hoje, liceu.cea.continental-financial-exposure
+      (source_exposure_ids)'
+    contratos_de_agregacao:
+    - liceu.cea.continental-financial-exposure
+  teto_do_fato: 'a escala do fato <= scale_max do produtor (MANDATO). Acima do teto_interno e abaixo
+    do scale_max o fato e valido e o produtor ESCALA para a Mae (teto_semantica.regra_de_avaliacao,
+    passo 5): teto e alcada, nao validade.'
 contracts:
   liceu.archimedes.planning-proposal:
     1.0.0:

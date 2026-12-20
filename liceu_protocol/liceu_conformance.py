@@ -14,7 +14,10 @@ GATES — taxonomia estavel, usada no codigo, na saida e no artifact:
                  PROIBIDOS ausentes; lineage exigido presente
   G4 SCHEMA      JSON Schema do contrato (motor: jsonschema)
   G5 LOCAL       invariantes semanticos ENTRE CAMPOS do mesmo evento
-  G6 CAUSAL      causalidade entre eventos — NAO IMPLEMENTADO (M3/M4)
+  G6 CAUSAL      causalidade entre eventos — NAO IMPLEMENTADO (M3/M4), com
+                 UMA excecao local: validar_descida(), a regra de que a
+                 escala nao sobe ao descer a cadeia (CC-08), sobre uma lista
+                 de envelopes que o chamador ja tem em maos
 
 G3 e o que torna o salto de etapa estruturalmente impossivel.
 G5 cobre o que nenhum JSON Schema alcanca: relacao entre campos.
@@ -34,7 +37,7 @@ import json
 import os
 import sys
 
-KIT_VERSION = "0.15.0"
+KIT_VERSION = "0.16.0"
 
 # Modo estrito: em certificacao, a ausencia de jsonschema deve FALHAR, nao
 # degradar para o motor interno. Degradacao silenciosa de validador e a mesma
@@ -124,6 +127,124 @@ CAMPOS_NAO_PERSISTIDOS = {
     "payload_hash", "envelope_fingerprint", "observed_at", "emitted_at",
 }
 
+# Exigidos so em PUBLICACAO (CC-08). O fato historico tem scale = null e
+# continua legivel: o validador nao infere de `scope` nem aplica o default
+# LOCAL, que e da normalizacao do servidor (Constituicao, federation_scale).
+CAMPOS_SO_EM_PUBLICACAO = {"scale"}
+
+
+# ---------------------------------------------------------------------------
+# Escala (CC-08). A ordem vem do Contract Registry (escala_canonica), que a
+# copia da Constituicao; o R0N confere que as duas concordam.
+# ---------------------------------------------------------------------------
+
+def _escala(cr: dict) -> dict:
+    ec = cr.get("escala_canonica")
+    if not isinstance(ec, dict) or not ec.get("degraus"):
+        raise Rejeicao("G1-ENVELOPE",
+                       "Contract Registry sem escala_canonica: a escala do fato nao e verificavel")
+    return ec
+
+
+def ordem_da_escala(cr: dict, valor, *, tetos: bool = False) -> int | None:
+    """Posicao do degrau (LOCAL = 1). NENHUM = 0, e so quando tetos=True.
+    Valor fora da escada -> None; o chamador decide recusar."""
+    ec = _escala(cr)
+    if tetos and valor == (ec.get("degrau_zero") or {}).get("valor"):
+        return 0
+    degraus = ec["degraus"]
+    return degraus.index(valor) + 1 if valor in degraus else None
+
+
+def _producer_registry():
+    """Producer Registry DO PACOTE (ao lado deste arquivo), nao o do cwd."""
+    import yaml
+    aqui = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(aqui, "liceu_producer_registry.yaml"), encoding="utf-8") as fh:
+        return yaml.safe_load(fh)
+
+
+def _scale_max(producer_id: str):
+    try:
+        pv = (_producer_registry().get("producers") or {}).get(producer_id) or {}
+    except Exception as exc:
+        raise Rejeicao("G3-AUTHORITY",
+                       f"Producer Registry ilegivel ({exc!r}): mandato de escala nao verificavel")
+    return (pv.get("teto") or {}).get("scale_max")
+
+
+def _territorial_scopes(p: dict) -> list:
+    out = []
+    if isinstance(p.get("territorial_scope"), str):
+        out.append(("territorial_scope", p["territorial_scope"]))
+    rs = p.get("requested_scope")
+    if isinstance(rs, dict) and isinstance(rs.get("territorial_scope"), str):
+        out.append(("requested_scope.territorial_scope", rs["territorial_scope"]))
+    return out
+
+
+def _escala_do_fato(envelope: dict, cr: dict, mode: str) -> None:
+    """Formato, mandato e traducao da escala de UM fato (CC-08)."""
+    v = envelope.get("scale")
+    if v in (None, ""):
+        return                       # so em read chega aqui ausente; G1 ja cobrou em publish
+    if ordem_da_escala(cr, v) is None:
+        raise Rejeicao("G1-ENVELOPE",
+                       f"scale {v!r} fora da escala canonica {_escala(cr)['degraus']}")
+    # mandato: a escala do fato <= scale_max do produtor. Acima do teto_interno
+    # o fato e valido e o produtor ESCALA para a Mae: teto e alcada, nao validade.
+    prod = envelope.get("producer_id")
+    smax = _scale_max(prod)
+    if smax is None:
+        raise Rejeicao("G3-AUTHORITY", f"{prod} sem scale_max no Producer Registry")
+    if ordem_da_escala(cr, v) > (ordem_da_escala(cr, smax) or 0):
+        raise Rejeicao("G3-AUTHORITY",
+                       f"{prod} declarou scale {v} acima do proprio mandato (scale_max {smax})")
+    # traducao: territorial_scope e rotulo; a escala e scale. Um lugar so.
+    trad = _escala(cr).get("traducao_territorial_scope") or {}
+    for campo, ts in _territorial_scopes(envelope.get("payload") or {}):
+        if ts not in trad:
+            continue                 # fora do enum: G4 ja recusou
+        alvo = trad.get(ts)
+        if alvo is None:
+            raise Rejeicao("G5-LOCAL",
+                           f"{campo} {ts} sem traducao decidida para a escala canonica "
+                           f"(pendente do titular): recusado em vez de traduzido por palpite")
+        if alvo != v:
+            raise Rejeicao("G5-LOCAL",
+                           f"{campo} {ts} traduz para {alvo}, mas o envelope declara scale {v}")
+
+
+def validar_descida(eventos: list, cr: dict) -> None:
+    """A cadeia nao ganha alcance ao descer (CC-08, ESCALA_NAO_SOBE_SILENCIOSAMENTE).
+
+    Para cada envelope cujo causation_id esta na lista: scale do fato <= scale
+    da causa, exceto contrato de AGREGACAO declarado no registry. Causa fora da
+    lista nao e julgada aqui (G6 pertence ao runtime). Escala ausente em fato
+    que tem causa na lista e recusa: sem ela a regra nao se aplica, e silencio
+    nao e aprovacao.
+    """
+    ec = _escala(cr)
+    agregacao = set((ec.get("regra_de_descida") or {}).get("contratos_de_agregacao") or [])
+    por_id = {e.get("event_id"): e for e in eventos}
+    for e in eventos:
+        causa = por_id.get(e.get("causation_id"))
+        if causa is None:
+            continue
+        if e.get("contract_id") in agregacao:
+            continue
+        a, b = e.get("scale"), causa.get("scale")
+        oa, ob = ordem_da_escala(cr, a), ordem_da_escala(cr, b)
+        if oa is None or ob is None:
+            raise Rejeicao("G6-CAUSAL",
+                           f"{e.get('event_id')} ({a!r}) <- {causa.get('event_id')} ({b!r}): "
+                           f"escala ausente ou fora da escada, a descida nao e verificavel")
+        if oa > ob:
+            raise Rejeicao("G6-CAUSAL",
+                           f"a cadeia ganhou alcance ao descer: {e.get('event_id')} "
+                           f"({e.get('contract_id')}) declara {a}, a causa "
+                           f"{causa.get('event_id')} declarou {b}")
+
 # Formato de cada campo do E1. VALIDAR QUANDO PRESENTE, em ambos os modos.
 #
 # RM1 (CORE_E1_PREP): nao encolher CAMPOS_NAO_PERSISTIDOS apos o E1. Em vez
@@ -204,7 +325,7 @@ def validar(envelope: dict, cr: dict, *, mode: str = "publish") -> None:
     if mode == "read" and not env.get("producer_id") and env.get("producer"):
         env["producer_id"] = env["producer"]
     for c in cr["envelope_baseline"]["sempre_obrigatorios"]:
-        if mode == "read" and c in CAMPOS_NAO_PERSISTIDOS:
+        if mode == "read" and c in (CAMPOS_NAO_PERSISTIDOS | CAMPOS_SO_EM_PUBLICACAO):
             continue      # presenca nao e exigida em read; formato ainda e
         if env.get(c) in (None, ""):
             raise Rejeicao("G1-ENVELOPE", f"campo baseline ausente: {c}")
@@ -256,6 +377,11 @@ def validar(envelope: dict, cr: dict, *, mode: str = "publish") -> None:
     # G5 — semantica local: relacao ENTRE CAMPOS do mesmo evento.
     # Nenhum JSON Schema expressa isso.
     _g5(cid, p, envelope)
+
+    # escala do fato (CC-08): formato, mandato do produtor, traducao.
+    # Depois de G3-G5, para que as regras anteriores continuem acusando
+    # pelo proprio motivo.
+    _escala_do_fato(envelope, cr, mode)
 
 
 def _g5(contract_id: str, p: dict, env: dict | None = None) -> None:
@@ -521,7 +647,8 @@ def _pedido(**over):
         "requested_scope": {"territorial_scope": "REGION", "jurisdiction_id": "BR-SP"},
         "problem_statement": "onde implantar a Casa LICEU P-001 na regiao metropolitana",
         "requested_at": "2026-09-19T12:00:00Z",
-        "scale": "LOCAL",
+        # era LOCAL com requested_scope REGION: a incoerencia que o CC-08 fecha
+        "scale": "REGIONAL",
     }
     kw = dict(event_type="hub.planning.requested", producer_id="liceu.hub",
               contract_id="liceu.hub.planning-request", contract_version="1.0.0", payload=pay)
@@ -575,7 +702,23 @@ def _lido(**kw):
     return e
 
 
+# Escala do FIXTURE (CC-08): derivada do territorial_scope que o proprio
+# fixture carrega, para que o caso continue acusando pelo motivo dele e nao
+# pela traducao. Tabela de teste, escrita a mao de proposito: nao le o
+# registry, senao o teste concordaria com qualquer traducao que estivesse la.
+_ESCALA_DO_FIXTURE = {"SITE": "LOCAL", "REGION": "REGIONAL",
+                      "CONTINENTAL": "CONTINENTAL", "PLANETARY": "GLOBAL"}
+
+
+def _escala_do_fixture(payload) -> str:
+    for _c, ts in _territorial_scopes(payload if isinstance(payload, dict) else {}):
+        if ts in _ESCALA_DO_FIXTURE:
+            return _ESCALA_DO_FIXTURE[ts]
+    return "LOCAL"
+
+
 def _base(**kw):
+    kw.setdefault("scale", _escala_do_fixture(kw.get("payload")))
     # envelope vNext: campos de autoridade so entram quando o fixture os pede
     if kw.get("contract_id") == "liceu.authority.human-decision":
         kw.setdefault("producer_instance_id", "mother-witness")
@@ -1391,11 +1534,53 @@ CASOS = [
   False, _pedido(producer_id="liceu.archimedes")),
 
  ("HUB scale do envelope diverge do pedido",
-  False, _pedido(scale="REGIONAL")),
+  False, _pedido(scale="LOCAL")),
 
  ("HUB pedido nascido de recomendacao, com requerente humano, e valido",
   True, _pedido(payload=_pedido_pay(source_recommendation_ref="evt-john-rec-9"))),
+
+ # --- CC-08: escala no envelope -----------------------------------------
+ ("ESCALA: LEGAL (JURIDICOTECH, scale_max REGIONAL) declara CONTINENTAL",
+  False, _parecer(scale="CONTINENTAL", payload=_parecer_pay(scale="CONTINENTAL"))),
+ ("ESCALA: LEGAL em REGIONAL, o proprio scale_max, e valido",
+  True, _parecer(scale="REGIONAL", payload=_parecer_pay(scale="REGIONAL"))),
+ ("ESCALA: scale fora da escada canonica (planetary e sinonimo rejeitado)",
+  False, _parecer(scale="PLANETARY", payload=_parecer_pay(scale="PLANETARY"))),
+ ("ESCALA: HUB pede SITE e declara INTERPLANETARIA (o exemplo do cartao)",
+  False, _pedido(scale="INTERPLANETARIA",
+                 payload=_pedido_pay(scale="INTERPLANETARIA",
+                                     requested_scope={"territorial_scope": "SITE"}))),
+ ("ESCALA: HUB pede TERRITORY, sem traducao decidida -> recusado, nao traduzido",
+  False, _pedido(payload=_pedido_pay(requested_scope={"territorial_scope": "TERRITORY"}))),
+ ("ESCALA: HUB pede PLANETARY e declara GLOBAL (sinonimo decidido em 2026-08-29)",
+  True, _pedido(scale="GLOBAL", payload=_pedido_pay(scale="GLOBAL",
+                requested_scope={"territorial_scope": "PLANETARY"}))),
 ]
+
+
+def _sem_escala(env: dict) -> dict:
+    e = dict(env)
+    e.pop("scale", None)
+    return e
+
+
+def _caso(nome: str) -> dict:
+    import copy
+    return copy.deepcopy(next(env for n, ok, env in CASOS if n == nome and ok))
+
+
+# Os fatos validos de CADA elo, sem scale: publicar sem escala e recusa
+# (metade 1 do CC-08); ler fato historico sem escala continua valido.
+for _nome, _elo in (("ARCHIMEDES planning state valido", 1),
+                    ("CEFEIDA evidence valida", 2),
+                    ("JOHN produz recomendacao valida", 3),
+                    ("ANCHOR autoriza validamente", 4),
+                    ("OPERA execution valida", 5)):
+    _e = _sem_escala(_caso(_nome))
+    CASOS.append((f"ESCALA: elo {_elo} publicado SEM scale no envelope", False, _e))
+    _r = dict(_e)
+    _r["_mode"] = "read"
+    CASOS.append((f"ESCALA: elo {_elo} LIDO sem scale (fato historico, scale = null)", True, _r))
 
 
 def self_test(cr: dict) -> int:
@@ -1428,7 +1613,114 @@ def self_test(cr: dict) -> int:
         if det and not ok:
             print(f"           -> {det}")
     print(f"\n{len(CASOS) - falhas}/{len(CASOS)} casos corretos")
-    return 1 if falhas else 0
+    f2 = _self_test_escala(cr)
+    return 1 if (falhas or f2) else 0
+
+
+def _cadeia(*escalas, agrega_no=None):
+    """Envelopes minimos HUB -> ARCHIMEDES -> CEFEIDA -> JOHN -> ANCHOR -> OPERA."""
+    cids = ["liceu.hub.planning-request", "liceu.archimedes.planning-state",
+            "liceu.cefeida.evidence", "liceu.john.recommendation",
+            "liceu.anchor.authorization", "liceu.opera.execution"]
+    out, prev = [], None
+    for i, (cid, esc) in enumerate(zip(cids, escalas)):
+        e = {"event_id": f"elo{i}", "contract_id": cid, "scale": esc}
+        if prev:
+            e["causation_id"] = prev
+        if agrega_no == i:
+            e["contract_id"] = "liceu.cea.continental-financial-exposure"
+        out.append(e)
+        prev = e["event_id"]
+    return out
+
+
+def _self_test_escala(cr: dict) -> int:
+    """CC-08: a cadeia nao ganha alcance ao descer, e as tres metades negativas."""
+    print("\nCC-08 — escala na cadeia")
+    falhas = 0
+
+    def diz(cond, msg):
+        nonlocal falhas
+        falhas += not cond
+        print(f"  [{'OK  ' if cond else 'FALHA'}] {msg}")
+
+    def recusa_descida(evs):
+        try:
+            validar_descida(evs, cr)
+            return None
+        except Rejeicao as e:
+            return str(e)
+
+    def recusa(env, mode="publish"):
+        try:
+            validar(dict(env), cr, mode=mode)
+            return None
+        except Rejeicao as e:
+            return str(e)
+
+    sobe = _cadeia("LOCAL", "LOCAL", "LOCAL", "LOCAL", "LOCAL", "CONTINENTAL")
+    m = recusa_descida(sobe)
+    diz(m is not None and "elo5" in m,
+        "elo 0 pede SITE (LOCAL), elo 5 executa CONTINENTAL -> recusado, apontando o elo 5")
+    diz(recusa_descida(_cadeia("REGIONAL", "REGIONAL", "LOCAL", "LOCAL", "LOCAL", "LOCAL")) is None,
+        "descer de REGIONAL para LOCAL e permitido: restringir alcance nunca amplia autoridade")
+    diz(recusa_descida(_cadeia("LOCAL", "LOCAL", "REGIONAL", agrega_no=2)) is None,
+        "contrato de AGREGACAO declarado (CEA continental) pode subir")
+    diz(recusa_descida(_cadeia("LOCAL", "LOCAL", "REGIONAL")) is not None,
+        "o mesmo degrau a mais sem agregacao e recusado")
+    sem = _cadeia("LOCAL", "LOCAL", "LOCAL")
+    del sem[2]["scale"]
+    diz(recusa_descida(sem) is not None,
+        "elo com causa na lista e SEM escala -> recusado: silencio nao e aprovacao")
+
+    # --- as metades negativas: sem a regra, o ataque passa ---------------
+    g = globals()
+    orig = g["validar_descida"]
+    g["validar_descida"] = lambda evs, cr: None
+    try:
+        diz(recusa_descida_mut(sobe, cr) is None,
+            "MUTACAO descida: sem a regra, a cadeia que ganha alcance passa em silencio")
+    finally:
+        g["validar_descida"] = orig
+
+    import copy
+    cefeida = _sem_escala(_caso("CEFEIDA evidence valida"))
+    diz(recusa(cefeida) is not None, "elo 2 sem scale e recusado (G1)")
+    cr_sem = copy.deepcopy(cr)
+    cr_sem["envelope_baseline"]["sempre_obrigatorios"].remove("scale")
+    diz(recusa(cefeida) is not None and _passa_sem(cefeida, cr_sem),
+        "MUTACAO R0N: sem scale no envelope_baseline, o elo 2 sem escala passa")
+
+    legal = _parecer(scale="CONTINENTAL", payload=_parecer_pay(scale="CONTINENTAL"))
+    diz(recusa(legal) is not None and "scale_max" in (recusa(legal) or ""),
+        "LEGAL em CONTINENTAL e recusado pelo mandato (scale_max REGIONAL)")
+    orig_smax = g["_scale_max"]
+    g["_scale_max"] = lambda prod: "INTERPLANETARIA"
+    try:
+        diz(recusa(legal) is None,
+            "MUTACAO mandato: sem o scale_max do produtor, o LEGAL em CONTINENTAL passa")
+    finally:
+        g["_scale_max"] = orig_smax
+
+    print(f"  {'todas corretas' if not falhas else f'{falhas} falha(s)'}")
+    return falhas
+
+
+def recusa_descida_mut(evs, cr):
+    """Chama validar_descida pelo NOME global, para que a mutacao a alcance."""
+    try:
+        globals()["validar_descida"](evs, cr)
+        return None
+    except Rejeicao as e:
+        return str(e)
+
+
+def _passa_sem(env, cr_mutado) -> bool:
+    try:
+        validar(dict(env), cr_mutado)
+        return True
+    except Rejeicao:
+        return False
 
 
 def main() -> int:
