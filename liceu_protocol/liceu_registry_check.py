@@ -1746,8 +1746,11 @@ payload_schema:
         _m = _cp5.deepcopy(_cr5)
         del _m["escala_canonica"]["traducao_territorial_scope"]["REGION"]
         diz(bool(_rn_falhas(_c5, _m)[0]), "R0N: territorial_scope sem entrada na traducao e ERRO")
-        diz(any("TERRITORY" in a for a in _rn_falhas(_c5, _cr5)[1]),
-            "R0N: TERRITORY sem traducao decidida sai como AVISO, nunca em silencio")
+        diz(not _rn_falhas(_c5, _cr5)[1], "R0N: toda traducao de territorial_scope esta decidida")
+        _m = _cp5.deepcopy(_cr5)
+        _m["escala_canonica"]["traducao_territorial_scope"]["TERRITORY"] = None
+        diz(any("TERRITORY" in a for a in _rn_falhas(_c5, _m)[1]),
+            "R0N: traducao pendente (null) sai como AVISO, nunca em silencio")
 
         # o caso do cartao: o JURIDICOTECH (liceu.legal, scale_max REGIONAL) com teto CONTINENTAL
         _m = _cp5.deepcopy(_pr5)

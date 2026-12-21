@@ -1,6 +1,6 @@
 meta:
   artifact: LICEU_CONTRACT_REGISTRY
-  registry_version: 3.0.0
+  registry_version: 3.1.0
   fase: P2.1
   data: '2026-08-29'
   constitution_version: 1.18.0
@@ -157,12 +157,13 @@ escala_canonica:
     REGION: REGIONAL
     CONTINENTAL: CONTINENTAL
     PLANETARY: GLOBAL
-    TERRITORY: null
+    TERRITORY: REGIONAL
     procedencia:
       PLANETARY: 'Constituicao, federation_scale.vocabulario_rejeitado.planetary: SINONIMO DE GLOBAL,
         decidido em 2026-08-29'
-      TERRITORY: 'PENDENTE DO TITULAR. Sem contraparte decidida: fato com TERRITORY e recusado (fail-closed)
-        ate a decisao, em vez de traduzido por palpite.'
+      TERRITORY: 'Decidido pelo titular em 2026-12-21. REGIONAL abrange regiao e nacional (Constituicao,
+        federation_scale.niveis), e territorio cabe ai. CONTINENTAL superdeclararia alcance, que a Constituicao
+        chama de erro de integridade de autoridade.'
   regra_de_descida:
     id: ESCALA_NAO_SOBE_SILENCIOSAMENTE
     fonte: liceu_constitution.yaml#/global/federation_scale/invariante_de_propagacao

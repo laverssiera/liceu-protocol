@@ -706,7 +706,7 @@ def _lido(**kw):
 # fixture carrega, para que o caso continue acusando pelo motivo dele e nao
 # pela traducao. Tabela de teste, escrita a mao de proposito: nao le o
 # registry, senao o teste concordaria com qualquer traducao que estivesse la.
-_ESCALA_DO_FIXTURE = {"SITE": "LOCAL", "REGION": "REGIONAL",
+_ESCALA_DO_FIXTURE = {"SITE": "LOCAL", "REGION": "REGIONAL", "TERRITORY": "REGIONAL",
                       "CONTINENTAL": "CONTINENTAL", "PLANETARY": "GLOBAL"}
 
 
@@ -1550,8 +1550,15 @@ CASOS = [
   False, _pedido(scale="INTERPLANETARIA",
                  payload=_pedido_pay(scale="INTERPLANETARIA",
                                      requested_scope={"territorial_scope": "SITE"}))),
- ("ESCALA: HUB pede TERRITORY, sem traducao decidida -> recusado, nao traduzido",
-  False, _pedido(payload=_pedido_pay(requested_scope={"territorial_scope": "TERRITORY"}))),
+ ("ESCALA: HUB pede TERRITORY e declara REGIONAL (titular, 2026-12-21)",
+  True, _pedido(scale="REGIONAL", payload=_pedido_pay(scale="REGIONAL",
+                requested_scope={"territorial_scope": "TERRITORY"}))),
+ ("ESCALA: HUB pede TERRITORY e declara CONTINENTAL -> alcance superdeclarado",
+  False, _pedido(scale="CONTINENTAL", payload=_pedido_pay(scale="CONTINENTAL",
+                 requested_scope={"territorial_scope": "TERRITORY"}))),
+ ("ESCALA: HUB pede TERRITORY e declara LOCAL (o default antigo do HUB)",
+  False, _pedido(scale="LOCAL", payload=_pedido_pay(scale="LOCAL",
+                 requested_scope={"territorial_scope": "TERRITORY"}))),
  ("ESCALA: HUB pede PLANETARY e declara GLOBAL (sinonimo decidido em 2026-08-29)",
   True, _pedido(scale="GLOBAL", payload=_pedido_pay(scale="GLOBAL",
                 requested_scope={"territorial_scope": "PLANETARY"}))),
@@ -1690,6 +1697,15 @@ def _self_test_escala(cr: dict) -> int:
     cr_sem["envelope_baseline"]["sempre_obrigatorios"].remove("scale")
     diz(recusa(cefeida) is not None and _passa_sem(cefeida, cr_sem),
         "MUTACAO R0N: sem scale no envelope_baseline, o elo 2 sem escala passa")
+
+    # traducao pendente (null) segue fail-closed: hoje nenhum valor esta nesse
+    # estado, entao o caso e exercido sobre uma copia do registry
+    terr = _pedido(scale="REGIONAL", payload=_pedido_pay(
+        scale="REGIONAL", requested_scope={"territorial_scope": "TERRITORY"}))
+    cr_pend = copy.deepcopy(cr)
+    cr_pend["escala_canonica"]["traducao_territorial_scope"]["TERRITORY"] = None
+    diz(recusa(terr) is None and not _passa_sem(terr, cr_pend),
+        "TERRITORY traduz para REGIONAL; com a traducao pendente (null), o mesmo fato e recusado")
 
     legal = _parecer(scale="CONTINENTAL", payload=_parecer_pay(scale="CONTINENTAL"))
     diz(recusa(legal) is not None and "scale_max" in (recusa(legal) or ""),
