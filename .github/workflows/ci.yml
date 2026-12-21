@@ -67,6 +67,10 @@ jobs:
       - name: Estado da referencia (self-test)                  # esperado: 23/23
         run: python liceu_referencia.py --self-test
 
+      - name: Testes do kit sobre o registro REAL (particao da cadeia)
+        working-directory: .
+        run: python -m unittest discover -s tests -v
+
   package:
     name: pip install . e MANIFEST no pacote instalado
     runs-on: ubuntu-latest
