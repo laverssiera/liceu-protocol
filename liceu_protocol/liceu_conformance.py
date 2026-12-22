@@ -37,7 +37,19 @@ import json
 import os
 import sys
 
-KIT_VERSION = "0.16.0"
+
+def _versao_kit() -> str:
+    # O kit tambem roda como script avulso, sem importar o pacote.
+    caminho = os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION")
+    with open(caminho, encoding="utf-8") as fonte:
+        for linha in fonte:
+            chave, _, valor = linha.partition("=")
+            if chave.strip() == "conformance_kit" and valor.strip():
+                return valor.strip()
+    raise ValueError(f"conformance_kit ausente ou vazio em {caminho}")
+
+
+KIT_VERSION = _versao_kit()
 
 # Modo estrito: em certificacao, a ausencia de jsonschema deve FALHAR, nao
 # degradar para o motor interno. Degradacao silenciosa de validador e a mesma
