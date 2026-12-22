@@ -26,8 +26,9 @@ def carregar(nome):
         return yaml.safe_load(fh)
 
 
-def particao(event_reg: dict, n_cadeia: int, *, checar_repeticao: bool = True) -> tuple[dict, list]:
+def particao(event_reg: dict, constituicao: dict, *, checar_repeticao: bool = True) -> tuple[dict, list]:
     """(classes, falhas). Nao conserta nada: so diz o que nao fecha."""
+    n_cadeia = len(constituicao["minimum_federated_causal_thread"]["cadeia"])
     classes = {"POSICAO": [], "ANTECEDENTE": [], "FORA": []}
     falhas, posicoes = [], {}
     for ev, e in (event_reg.get("events") or {}).items():
@@ -57,10 +58,10 @@ def particao(event_reg: dict, n_cadeia: int, *, checar_repeticao: bool = True) -
 class AParticaoRealFecha(unittest.TestCase):
     def setUp(self):
         self.ev = carregar("liceu_event_registry.yaml")
-        self.n = len(carregar("liceu_constitution.yaml")["minimum_federated_causal_thread"]["cadeia"])
+        self.constituicao = carregar("liceu_constitution.yaml")
 
     def test_fecha_sem_falha(self):
-        classes, falhas = particao(self.ev, self.n)
+        classes, falhas = particao(self.ev, self.constituicao)
         self.assertEqual(falhas, [])
         print(f"\n  particao: {len(classes['POSICAO'])} posicoes + {len(classes['ANTECEDENTE'])} "
               f"antecedentes + {len(classes['FORA'])} fora = {len(self.ev['events'])}")
@@ -68,12 +69,12 @@ class AParticaoRealFecha(unittest.TestCase):
     def test_os_numeros_de_hoje(self):
         """Fotografia de 2026-12-20: 5 + 2 + 6 = 13. Mudar o registro muda este numero,
         e isso deve ser escrito aqui, nao descoberto."""
-        classes, _ = particao(self.ev, self.n)
+        classes, _ = particao(self.ev, self.constituicao)
         self.assertEqual((len(classes["POSICAO"]), len(classes["ANTECEDENTE"]), len(classes["FORA"])), (5, 2, 6))
-        self.assertEqual(self.n, 5)
+        self.assertEqual(len(self.constituicao["minimum_federated_causal_thread"]["cadeia"]), 5)
 
     def test_antecedentes_precedem_o_elo_1(self):
-        classes, _ = particao(self.ev, self.n)
+        classes, _ = particao(self.ev, self.constituicao)
         for ev in classes["ANTECEDENTE"]:
             self.assertEqual(self.ev["events"][ev]["precede_elo"], 1, ev)
 
@@ -83,32 +84,51 @@ class OFalsificadorReprova(unittest.TestCase):
 
     def setUp(self):
         self.ev = carregar("liceu_event_registry.yaml")
-        self.n = len(carregar("liceu_constitution.yaml")["minimum_federated_causal_thread"]["cadeia"])
+        self.constituicao = carregar("liceu_constitution.yaml")
         self.pos = {e["posicao_na_cadeia"]: k for k, e in self.ev["events"].items()
                     if e.get("posicao_na_cadeia") is not None}
+
+    def test_denominador_acompanha_a_constituicao(self):
+        """O mesmo registro de cinco posicoes deve sobrar ou faltar um elo."""
+        for n in (4, 6):
+            with self.subTest(elos=n):
+                constituicao = copy.deepcopy(self.constituicao)
+                cadeia = constituicao["minimum_federated_causal_thread"]["cadeia"]
+                registro = copy.deepcopy(self.ev)
+                if n == 4:
+                    cadeia.pop()
+                    del registro["events"][self.pos[5]]
+                else:
+                    cadeia.append("evento.sexto")
+                    registro["events"]["evento.sexto"] = {"posicao_na_cadeia": 6}
+
+                _, falhas = particao(self.ev, constituicao)
+                self.assertEqual(falhas, [f"posicoes [1, 2, 3, 4, 5] != 1..{n} da cadeia minima"])
+                _, falhas = particao(registro, constituicao)
+                self.assertEqual(falhas, [])
 
     def test_posicao_duplicada_reprova(self):
         m = copy.deepcopy(self.ev)
         m["events"][self.pos[3]]["posicao_na_cadeia"] = 2
-        _, falhas = particao(m, self.n)
+        _, falhas = particao(m, self.constituicao)
         self.assertTrue(any("posicao 2 repetida" in f for f in falhas), falhas)
 
     def test_posicao_faltando_reprova(self):
         m = copy.deepcopy(self.ev)
         m["events"][self.pos[5]]["posicao_na_cadeia"] = None
-        _, falhas = particao(m, self.n)
+        _, falhas = particao(m, self.constituicao)
         self.assertTrue(any("!= 1..5" in f for f in falhas), falhas)
 
     def test_evento_em_duas_classes_reprova(self):
         m = copy.deepcopy(self.ev)
         m["events"][self.pos[1]]["precede_elo"] = 1
-        _, falhas = particao(m, self.n)
+        _, falhas = particao(m, self.constituicao)
         self.assertTrue(any("duas classes" in f for f in falhas), falhas)
 
     def test_posicao_nao_inteira_reprova(self):
         m = copy.deepcopy(self.ev)
         m["events"][self.pos[4]]["posicao_na_cadeia"] = "4"
-        _, falhas = particao(m, self.n)
+        _, falhas = particao(m, self.constituicao)
         self.assertTrue(any("nao e inteiro" in f for f in falhas), falhas)
 
     def test_sem_a_regra_a_duplicada_passa(self):
@@ -116,8 +136,8 @@ class OFalsificadorReprova(unittest.TestCase):
         Com a regra, reprova; sem ela, passa -- so a checagem de repeticao o pega."""
         m = copy.deepcopy(self.ev)
         m["events"]["evento.inventado"] = {"posicao_na_cadeia": 3}
-        _, com = particao(m, self.n)
-        _, sem = particao(m, self.n, checar_repeticao=False)
+        _, com = particao(m, self.constituicao)
+        _, sem = particao(m, self.constituicao, checar_repeticao=False)
         self.assertTrue(any("posicao 3 repetida" in f for f in com), com)
         self.assertEqual(sem, [])
 
