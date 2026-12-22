@@ -131,6 +131,38 @@ class OFalsificadorReprova(unittest.TestCase):
         _, falhas = particao(m, self.constituicao)
         self.assertTrue(any("nao e inteiro" in f for f in falhas), falhas)
 
+    def test_posicao_exige_inteiro_positivo(self):
+        # True e 1.0 comparam iguais a 1 em Python.
+        evento = self.pos[1]
+        for valor in (True, 1.0, 0, -1):
+            with self.subTest(valor=valor):
+                m = copy.deepcopy(self.ev)
+                m["events"][evento]["posicao_na_cadeia"] = valor
+                classes, falhas = particao(m, self.constituicao)
+                self.assertIn(f"{evento}: posicao_na_cadeia {valor!r} nao e inteiro >= 1", falhas)
+                self.assertNotIn(evento, classes["POSICAO"])
+
+    def test_lacuna_com_mesma_quantidade_de_posicoes_reprova(self):
+        m = copy.deepcopy(self.ev)
+        m["events"][self.pos[3]]["posicao_na_cadeia"] = max(self.pos) + 1
+        _, falhas = particao(m, self.constituicao)
+        self.assertTrue(any("!= 1.." in f for f in falhas), falhas)
+
+    def test_precede_elo_zero_conta_como_presente(self):
+        # A particao verifica a presenca do campo, sem validar o elo indicado.
+        m = copy.deepcopy(self.ev)
+        m["events"]["evento.inventado"] = {"precede_elo": 0}
+        classes, falhas = particao(m, self.constituicao)
+        self.assertEqual(falhas, [])
+        self.assertIn("evento.inventado", classes["ANTECEDENTE"])
+        self.assertNotIn("evento.inventado", classes["FORA"])
+
+    def test_precede_elo_zero_com_posicao_reprova(self):
+        m = copy.deepcopy(self.ev)
+        m["events"][self.pos[1]]["precede_elo"] = 0
+        _, falhas = particao(m, self.constituicao)
+        self.assertTrue(any("duas classes" in f for f in falhas), falhas)
+
     def test_sem_a_regra_a_duplicada_passa(self):
         """A metade negativa: um SEXTO evento na posicao 3, com 1..5 completos.
         Com a regra, reprova; sem ela, passa -- so a checagem de repeticao o pega."""
