@@ -27,3 +27,14 @@ Estas regras são obrigatórias em todo o repositório. Ao trabalhar em paralelo
 
 - Trabalhe sempre em uma branch isolada por tarefa com o prefixo `codex/`, como `codex/postgres-schema` ou `codex/s9-tests`.
 - Antes de concluir, execute e valide todos os testes existentes. Informe os comandos executados e os resultados. Se algum teste falhar ou não puder ser executado, registre a pendência e mantenha a validação em aberto.
+
+## 6. Pino do kit e arquivos cobertos por prova
+
+Vale para todo agente, Codex ou Claude Code.
+
+- Antes de editar, liste as PRs abertas do repositório. Se houver arquivo em comum, registre a sobreposição na PR afetada e não edite até combinar a ordem.
+- Só um agente por vez muda o pino do `liceu-protocol`. Se já houver PR aberta com essa mudança, contribua nela e não abra outra.
+- Antes de mudar um arquivo, confira se ele aparece em `mechanism.paths` do `provas.json` do [manifesto público](https://github.com/laverssiera/liceu-genome-manifesto). Se aparecer, a mudança exige prova sucessora no Genoma, com o teste executado de novo na CI.
+- A ordem é: suíte do Genoma, PR no Genoma, publicação do manifesto, merge do Genoma e, por último, merge no repositório do arquivo. A publicação e os merges dependem de autorização do responsável.
+- Ao publicar `provas.json`, regenere também o `estado.json` com `scripts/gerar_estado.py`, na mesma publicação.
+- Nunca altere o hash de uma prova existente nem enfraqueça a checagem de superfície para obter resultado verde.
