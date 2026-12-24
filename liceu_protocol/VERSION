@@ -1,6 +1,6 @@
 constitution=1.18.0
-conformance_kit=0.34.3
-registry_checker=1.16.0
+conformance_kit=0.35.0
+registry_checker=1.17.0
 federation_sdk=0.8.0
 boundary_checker=1.1.0
 referencia=1.0.0

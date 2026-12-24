@@ -173,6 +173,8 @@ Item a item do §7, com os ajustes que o dono fez ao texto:
 
 **Contagem declara o grafo.** Toda métrica diz o DAG que conta: "estrutural N/5, substantiva M/5 — DAG do ADR-004, retorno CEFEIDA → ARCHIMEDES; etapas internas não contam como elo".
 
+**Emenda (2026-12-24) — o tipo da causa sai da prosa.** §7.1 e §7.4 dizem o que cada `causation_id` tem de ser, e o boundary só conferia que ele existia. A versão do contrato declara `causation_must_resolve_to: [{event_type, producer}]`, e o CORE recusa com o vocabulário de sempre: 422 `lineage_reference_mismatch:causation_id:<id>:found=…:expected=…`. Declarado onde esta ADR já decide: proposta ← `hub.planning.requested`; planning-state e `cefeida.evidence` ← `archimedes.planning.proposal.published`. Evidência causada pelo **estado** é recusada: ela não amarraria versão de proposta alguma.
+
 ### 8.1 Extensão futura registrada, não implementada — R-VALIDITY
 
 Resolver prova que o fato **existe** com o tipo e o produtor exigidos. Não prova que está **válido**: uma `cefeida.evidence.published` SUPERSEDED (ou retratada, quando isso existir) resolve e passa no boundary e no ARCHIMEDES. Validade é dimensão própria (C6-SM-01 `knowledge_validity`). Quando houver fato de supersessão/retratação, `must_resolve_to` ganha uma condição de validade — não antes, para não inventar estado que nenhum contrato produz.

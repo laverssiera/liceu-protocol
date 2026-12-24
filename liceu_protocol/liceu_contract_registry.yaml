@@ -1,6 +1,6 @@
 meta:
   artifact: LICEU_CONTRACT_REGISTRY
-  registry_version: 3.2.0
+  registry_version: 3.3.0
   fase: P2.1
   data: '2026-08-29'
   constitution_version: 1.18.0
@@ -28,6 +28,15 @@ meta:
     por decisao: exigir forcaria preenchimento, e preenchimento sob pressao produz referencia inventada.
     Ausencia honesta e melhor que referencia falsa.'
   indexacao: contract_id -> contract_version -> definicao
+  changelog_3_3_0: 'MINOR do registry (2026-12-24): causation_must_resolve_to (chave nova, da versao do
+    contrato): o par (event_type, producer) que o causation_id tem de encontrar no CORE. Ate aqui a
+    causa tipada era so prosa em authority_invariants, e o boundary aceitava evidencia da CEFEIDA causada
+    pelo pedido do HUB. Declarada em planning-proposal 1.0.0, planning-state 2.0.0 e cefeida.evidence
+    2.0.0, copiando o que a ADR-004 (7.1, 7.4) ja decide; nenhum campo, schema ou obrigacao nova do
+    produtor. NAO declarada onde a causa ainda nao esta escrita como tipo (john.recommendation,
+    cea.continental-financial-exposure, legal.admissibility, authority.human-decision) nem, por ora, nos
+    elos 4 e 5, cuja prosa e explicita. O R0R lista quem falta. LIMITE: confere tipo e produtor da causa,
+    nao o conteudo dela (decision=GRANTED, versao, validade).'
   changelog_2_18_0: 'MINOR do registry (CC-54, 2026-11-30): lineage_chain.colisoes_sancionadas. O R11
     acusava "elo 5 proibe campo ja exigido a montante" e, na linha seguinte, explicava que era esperado --
     a mesma frase se a colisao fosse legitima ou defeito. Agora cada colisao legitima e uma entrada com
@@ -191,6 +200,9 @@ contracts:
       - artifact_id
       - trace_id
       - causation_id
+      causation_must_resolve_to:
+      - event_type: hub.planning.requested
+        producer: liceu.hub
       forbidden_envelope_fields:
         decision_id: ARCHIMEDES nao decide — decisao cognitiva e do liceu.john
         governance_decision_id: ARCHIMEDES nao autoriza — autorizacao e do liceu.anchor
@@ -332,6 +344,9 @@ contracts:
       - artifact_id
       - trace_id
       - causation_id
+      causation_must_resolve_to:
+      - event_type: archimedes.planning.proposal.published
+        producer: liceu.archimedes
       resolvable_refs:
       - path: candidates[].evidence_refs
         must_resolve_to:
@@ -559,6 +574,9 @@ contracts:
       - trace_id
       - observed_at
       - causation_id
+      causation_must_resolve_to:
+      - event_type: archimedes.planning.proposal.published
+        producer: liceu.archimedes
       forbidden_envelope_fields:
         decision_id: 'CEFEIDA calcula, JOHN interpreta. Correlacao ou forecast nunca vira decisao. Discovery
           encontrou john_decision_engine.py dentro do CEFEIDA — este campo torna esse padrao rejeitavel
