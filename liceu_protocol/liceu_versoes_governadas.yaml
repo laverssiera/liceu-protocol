@@ -37,10 +37,16 @@ pares:
     3.1.0:
       sha256: a3bcc70a30e2276dcd4404ee6c84e9fe94349d29705d01f4563a5e6726422937
       sha256_sem_versao: 2c6d6931b7dbb4427efa5c55176d0d14aee0d6bee4fda8ddfe16317e384f89ac
+    3.2.0:
+      sha256: 0996840cd0b3970f0f1795673fb79cb65720bbdceedac415b5395b5bdf2ee14f
+      sha256_sem_versao: ccac56f583a397dde0af1f28874f4432ddb3f339a80f18aff8a8bc7c581638cc
   liceu_event_registry.yaml:
     1.11.0:
       sha256: e365c817f14fd5e5846b9600fbf767b2f5ff778379783a7134c71c2e4ecb7f49
       sha256_sem_versao: bea752bc5cb1bbaa43dc7891c6b990fd9ed8fc613271f76ecbf251ebadbd9814
+    1.12.0:
+      sha256: 751fc9dd78e0d018eee766d55718d801cf697d52d233def5c263c2f0938b0d93
+      sha256_sem_versao: c27a658c0fa87830c51bdda0155d55cdf4deaa960ba2ed05118c6ef3508ef799
   liceu_event_reconciliation_ledger.yaml:
     0.3.0-semeado:
       sha256: 7f5e37c31cb2643f83480855a8f595c169c3f268946d5eb28422881a740c91d9

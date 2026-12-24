@@ -1,6 +1,6 @@
 meta:
   artifact: LICEU_CONTRACT_REGISTRY
-  registry_version: 3.1.0
+  registry_version: 3.2.0
   fase: P2.1
   data: '2026-08-29'
   constitution_version: 1.18.0
@@ -863,7 +863,7 @@ contracts:
         passar recomendacao sem metodo e sem dissenso — o que o elo 3 existe para impedir. MAJOR de graca:
         nenhum fato do contrato existe; 1.0.0 -> RETIRED.'
       status: ACTIVE
-      implementation_status: DECLARED_WRONG_OWNER
+      implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
     2.0.0:
       contract_version: 2.0.0
       event_type: john.recommendation.generated
