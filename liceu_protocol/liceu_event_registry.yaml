@@ -10,7 +10,7 @@ meta:
   contract_registry_sha256: 0a31482dc712f94d69a9fe4631a66ef66568355f77c93fdf178b64d8ac50b8c1
   constitution_compatibility: 'compativel com 1.12.0: fronteira do ANCHOR precisada, envelope atribuido
     ao CORE, camadas transversais e core_dna acrescentados. Nenhuma capacidade, teto ou contrato alterado.'
-  versao: 1.11.0
+  versao: 1.12.0
   nota_versao: campo unico e monotonico. Antes havia registry_version=1.1.0 e versao=1.2.0 simultaneos,
     e a versao anterior (1.3.0) era superior a nova declarada.
 events:
@@ -99,11 +99,10 @@ events:
     transport:
       canonical_publish: http
       asynchronous_propagation: nats_jetstream
-    implementation_status: DECLARED_WRONG_OWNER
+    implementation_status: DECLARED_BUT_NOT_IMPLEMENTED
     para_implemented:
       teste: 'conformance do contrato liceu.john.recommendation@2.1.0 contra fato publicado pelo JOHN no CORE'
       falta:
-      - 'remover a emissao pelo OPERA (apps/opera/api/construction.py, medida no OPERA em 5d002ab): e o blocker declarado'
       - 'o JOHN tem produtor (backend/federation/recommendation_publisher.py) e NENHUM recibo de conformance: publicar contra o CORE real, com a causa (evidencia da CEFEIDA) vinda de fato publicado'
       - 'recibo com o producer_sha do JOHN'
       medido_em:
@@ -112,8 +111,12 @@ events:
         tambem:
           OPERA: 5d002ab951d3e30e1899a993d40a096702b47af8
     conformance_tests: []
-    blocker: produzido por liceu.opera em apps/opera/api/construction.py. O executor nao pode produzir
-      a recomendacao que legitima a propria execucao. Remover antes de promover.
+    blocker_retirado:
+      data: '2026-12-23'
+      OPERA: 5d002ab951d3e30e1899a993d40a096702b47af8
+      removido_em: e85e09b
+      teste: tests/test_opera_john_fail_closed.py::test_opera_never_names_the_johns_event
+      decidido_por: titular
     posicao_na_cadeia: 3
     contract_lifecycle: DECLARED
   anchor.authorization.granted:
