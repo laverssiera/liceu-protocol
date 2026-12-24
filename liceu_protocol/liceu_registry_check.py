@@ -27,7 +27,9 @@ VERIFICACOES
   R08  toda contract_version e SemVer estrito
   R09  toda referencia de payload_schema resolve
   R10  a cadeia de lineage nao tem conflito (exigido e proibido ao mesmo tempo)
-  R11  a cadeia causal minima esta completa e ordenada; campo exigido a
+  R0P  owner e allowed_producers do evento sao os do contrato e os da
+       Constituicao: dono errado que existe no registro tambem e recusado
+  R11  a cadeia causal minima esta completa e ordenada nos DOIS registries; campo exigido a
        montante e proibido a jusante so passa se estiver em
        lineage_chain.colisoes_sancionadas, com motivo e decisao (CC-54)
   R12  capacidades declaradas coerentes com o plano de autoridade
@@ -80,7 +82,7 @@ import datetime
 
 import yaml
 
-CHECKER_VERSION = "1.14.0"
+CHECKER_VERSION = "1.15.0"
 
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 PRODUCER_ID = re.compile(r"^liceu\.[a-z][a-z0-9-]*$")
@@ -729,6 +731,74 @@ def _ro_falhas(prod_reg: dict, contract_reg: dict) -> list:
     return out
 
 
+# R11 -- A PARTICAO DA CADEIA. Uma implementacao so: o R11 e os testes chamam
+# esta funcao. Ate 2026-12-23 ela morava dentro do arquivo de teste, e o R11
+# tinha outra: a campanha de mutacao matava a copia e deixava o leitor vivo.
+def particao(event_reg: dict, constituicao: dict, *, checar_repeticao: bool = True) -> tuple:
+    """(classes, falhas). Nao conserta nada: so diz o que nao fecha.
+
+    Cada evento cai em exatamente uma classe: POSICAO (posicao_na_cadeia inteira
+    >= 1), ANTECEDENTE (precede_elo) ou FORA. As posicoes sao 1..N, com N igual ao
+    comprimento da cadeia minima, e cada elo ocupa a posicao em que a cadeia o lista."""
+    cadeia = constituicao["minimum_federated_causal_thread"]["cadeia"]
+    classes = {"POSICAO": [], "ANTECEDENTE": [], "FORA": []}
+    falhas, posicoes = [], {}
+    for ev, e in (event_reg.get("events") or {}).items():
+        p, pre = e.get("posicao_na_cadeia"), e.get("precede_elo")
+        tem_p = p is not None
+        if tem_p and (not isinstance(p, int) or isinstance(p, bool) or p < 1):
+            falhas.append(f"{ev}: posicao_na_cadeia {p!r} nao e inteiro >= 1")
+            continue
+        if tem_p and pre is not None:
+            falhas.append(f"{ev}: tem posicao {p} E precede_elo {pre}: duas classes")
+            continue
+        if tem_p:
+            classes["POSICAO"].append(ev)
+            posicoes.setdefault(p, []).append(ev)
+        elif pre is not None:
+            classes["ANTECEDENTE"].append(ev)
+        else:
+            classes["FORA"].append(ev)
+    for p, evs in sorted(posicoes.items()):
+        if checar_repeticao and len(evs) > 1:
+            falhas.append(f"posicao {p} repetida: {sorted(evs)}")
+    if sorted(posicoes) != list(range(1, len(cadeia) + 1)):
+        falhas.append(f"posicoes {sorted(posicoes)} != 1..{len(cadeia)} da cadeia minima")
+    for n, ev in enumerate(cadeia, 1):
+        fora = [p for p, evs in posicoes.items() if ev in evs and p != n]
+        if fora:
+            falhas.append(f"{ev}: elo {n} da cadeia minima declarado na posicao {fora[0]}")
+    return classes, falhas
+
+
+# R0P -- QUEM PODE PRODUZIR, DITO IGUAL NOS TRES LUGARES.
+#
+# Medido em 2026-12-23: declarar liceu.opera como dono do evento do JOHN passava
+# sem erro. R03/R04 so perguntam se o producer_id EXISTE, e o do OPERA existe.
+def _rp_falhas(const: dict, contract_reg: dict, event_reg: dict) -> tuple:
+    """(erros, avisos): Event Registry x contrato apontado x Constituicao."""
+    erros, avisos = [], []
+    contratos = contract_reg.get("contracts") or {}
+    lei = (const.get("global") or {}).get("event_ownership") or {}
+    for ev, e in (event_reg.get("events") or {}).items():
+        dono, prods = e.get("owner"), e.get("allowed_producers")
+        fontes = []
+        c = (contratos.get(e.get("contract_id")) or {}).get(str(e.get("contract_version")))
+        if c is not None:
+            fontes.append(("Contract Registry", c.get("owner"), c.get("allowed_producers")))
+        o = lei.get(ev)
+        if isinstance(o, dict) and "authoritative_owner" in o:
+            fontes.append(("Constituicao", o["authoritative_owner"], o.get("allowed_producers")))
+        if prods is None:
+            avisos.append(f"{ev}: o Event Registry nao declara allowed_producers")
+        for nome, f_dono, f_prods in fontes:
+            if dono != f_dono:
+                erros.append(f"{ev}: owner {dono!r} no Event Registry, {f_dono!r} em: {nome}")
+            if prods is not None and sorted(prods) != sorted(f_prods or []):
+                erros.append(f"{ev}: allowed_producers {prods} no Event Registry, {f_prods} em: {nome}")
+    return erros, avisos
+
+
 def _r11_colisoes(cadeia, eventos, versoes_por_id, sancionadas) -> list:
     """[(nivel, msg)] das colisoes exigido-a-montante x proibido-a-jusante."""
     validas, out = {}, []
@@ -1070,6 +1140,16 @@ def verificar(const, prod_reg, contract_reg, event_reg, ledger, hashes) -> Resul
     else:
         r.ok("R03/R04", "todo owner e allowed_producer resolve no Producer Registry")
 
+    # R0P — owner e allowed_producers iguais nos tres registros
+    erros_p, avisos_p = _rp_falhas(const, contract_reg, event_reg)
+    for f in erros_p:
+        r.add("R0P", ERRO, f)
+    for f in avisos_p:
+        r.add("R0P", AVISO, f)
+    if not erros_p:
+        r.ok("R0P", f"{len(eventos)} eventos: nenhum owner ou allowed_producers diverge "
+                    f"do contrato nem da Constituicao")
+
     # R05/R06 — contract_id resolve e version bate
     prob = []
     for ev, e in eventos.items():
@@ -1230,11 +1310,19 @@ def verificar(const, prod_reg, contract_reg, event_reg, ledger, hashes) -> Resul
               f"elo com contract_id irresolvivel: {nao_resolve}",
               "corrigir R05/R06 antes de avaliar a ordem da cadeia")
     else:
-        pos = [versoes_por_id[eventos[e]["contract_id"]]
-               [str(eventos[e]["contract_version"])]["posicao_na_cadeia"] for e in cadeia]
-        if pos != sorted(pos) or pos != list(range(1, len(cadeia) + 1)):
-            r.add("R11", ERRO, f"posicao_na_cadeia inconsistente: {pos}")
-        else:
+        # As posicoes moram em DOIS registries. Ate 2026-12-23 so as do contrato
+        # eram lidas, e a do Event Registry (que o R0J e o genoma leem) nao.
+        dos_contratos = {"events": {
+            ev: {"posicao_na_cadeia": ((versoes_por_id.get(e.get("contract_id")) or {})
+                                       .get(str(e.get("contract_version"))) or {})
+                 .get("posicao_na_cadeia")}
+            for ev, e in eventos.items()}}
+        falhas_11 = [(fonte, f) for fonte, reg in (("Event Registry", event_reg),
+                                                  ("Contract Registry", dos_contratos))
+                     for f in particao(reg, const)[1]]
+        for fonte, f in falhas_11:
+            r.add("R11", ERRO, f"posicao_na_cadeia inconsistente: {f}", f"em {fonte}")
+        if not falhas_11:
             r.ok("R11", f"cadeia causal minima completa e ordenada ({len(cadeia)} elos)")
 
         # a separacao de autoridade deve ser monotonica ao longo da cadeia:

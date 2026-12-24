@@ -18,41 +18,14 @@ from pathlib import Path
 
 import yaml
 
+from liceu_protocol.liceu_registry_check import particao
+
 KIT = Path(__file__).resolve().parents[1] / "liceu_protocol"
 
 
 def carregar(nome):
     with open(KIT / nome, encoding="utf-8") as fh:
         return yaml.safe_load(fh)
-
-
-def particao(event_reg: dict, constituicao: dict, *, checar_repeticao: bool = True) -> tuple[dict, list]:
-    """(classes, falhas). Nao conserta nada: so diz o que nao fecha."""
-    n_cadeia = len(constituicao["minimum_federated_causal_thread"]["cadeia"])
-    classes = {"POSICAO": [], "ANTECEDENTE": [], "FORA": []}
-    falhas, posicoes = [], {}
-    for ev, e in (event_reg.get("events") or {}).items():
-        p, pre = e.get("posicao_na_cadeia"), e.get("precede_elo")
-        tem_p = p is not None
-        if tem_p and (not isinstance(p, int) or isinstance(p, bool) or p < 1):
-            falhas.append(f"{ev}: posicao_na_cadeia {p!r} nao e inteiro >= 1")
-            continue
-        if tem_p and pre is not None:
-            falhas.append(f"{ev}: tem posicao {p} E precede_elo {pre}: duas classes")
-            continue
-        if tem_p:
-            classes["POSICAO"].append(ev)
-            posicoes.setdefault(p, []).append(ev)
-        elif pre is not None:
-            classes["ANTECEDENTE"].append(ev)
-        else:
-            classes["FORA"].append(ev)
-    for p, evs in sorted(posicoes.items()):
-        if checar_repeticao and len(evs) > 1:
-            falhas.append(f"posicao {p} repetida: {sorted(evs)}")
-    if sorted(posicoes) != list(range(1, n_cadeia + 1)):
-        falhas.append(f"posicoes {sorted(posicoes)} != 1..{n_cadeia} da cadeia minima")
-    return classes, falhas
 
 
 class AParticaoRealFecha(unittest.TestCase):
