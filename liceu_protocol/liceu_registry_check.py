@@ -32,6 +32,9 @@ VERIFICACOES
   R0Q  resolvable_refs tem forma que o boundary consegue aplicar: lista nao
        vazia, caminho que existe no payload_schema, alvo que o Event Registry
        conhece. Fonte vazia ou com caminho errado e ERRO, nunca "nada a resolver"
+  R0R  causation_must_resolve_to tem forma que o boundary consegue aplicar:
+       lista nao vazia, alvo que o Event Registry conhece, produtor que pode
+       produzi-lo, e causation_id obrigatorio no envelope do mesmo contrato
   R11  a cadeia causal minima esta completa e ordenada nos DOIS registries; campo exigido a
        montante e proibido a jusante so passa se estiver em
        lineage_chain.colisoes_sancionadas, com motivo e decisao (CC-54)
@@ -85,7 +88,7 @@ import datetime
 
 import yaml
 
-CHECKER_VERSION = "1.16.0"
+CHECKER_VERSION = "1.17.0"
 
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 PRODUCER_ID = re.compile(r"^liceu\.[a-z][a-z0-9-]*$")
@@ -879,6 +882,45 @@ def _rq_falhas(contract_reg: dict, event_reg: dict) -> tuple:
     return erros, declaram
 
 
+# R0R -- O TIPO DA CAUSA.
+#
+# O boundary do CORE resolvia causation_id so pela EXISTENCIA: evidencia causada
+# pelo pedido do HUB entrava, e a ADR-004 pede a proposta. A chave diz o par; esta
+# guarda impede publicar uma declaracao que o boundary leria como "tudo serve".
+def _rr_falhas(contract_reg: dict, event_reg: dict) -> tuple:
+    """(erros, contratos_que_declaram, ACTIVE_que_exigem_causa_sem_dizer_o_tipo)."""
+    erros, declaram, sem_tipo = [], set(), []
+    eventos = event_reg.get("events") or {}
+    for cid, vs in (contract_reg.get("contracts") or {}).items():
+        for v, c in vs.items():
+            if not isinstance(c, dict):
+                continue
+            nome = f"{cid}@{v}"
+            exige = "causation_id" in (c.get("required_envelope_fields") or [])
+            if "causation_must_resolve_to" not in c:
+                if exige and c.get("status") == "ACTIVE":
+                    sem_tipo.append(nome)
+                continue
+            alvos = c["causation_must_resolve_to"]
+            if not isinstance(alvos, list) or not alvos:
+                erros.append(f"{nome}: causation_must_resolve_to vazio ou nao e lista ({alvos!r}): "
+                             f"seria lido como 'qualquer causa serve'")
+                continue
+            if not exige:
+                erros.append(f"{nome}: declara o tipo da causa e nao exige causation_id no envelope: "
+                             f"omitir a causa escaparia da regra")
+            for i, alvo in enumerate(alvos):
+                et, pr = ((alvo.get("event_type"), alvo.get("producer"))
+                          if isinstance(alvo, dict) else (None, None))
+                onde = f"{nome}: causation_must_resolve_to[{i}]"
+                if et not in eventos:
+                    erros.append(f"{onde}: event_type {et!r} nao esta no Event Registry")
+                elif pr not in (eventos[et].get("allowed_producers") or [eventos[et].get("owner")]):
+                    erros.append(f"{onde}: {pr!r} nao pode produzir {et}")
+            declaram.add((cid, str(v)))
+    return erros, declaram, sorted(sem_tipo)
+
+
 def _r11_colisoes(cadeia, eventos, versoes_por_id, sancionadas) -> list:
     """[(nivel, msg)] das colisoes exigido-a-montante x proibido-a-jusante."""
     validas, out = {}, []
@@ -1314,6 +1356,14 @@ def verificar(const, prod_reg, contract_reg, event_reg, ledger, hashes) -> Resul
                    str(eventos.get(ev, {}).get("contract_version"))) in declaram_q]
         r.ok("R0Q", f"resolvable_refs bem formado; {len(com)} de {len(cadeia_q)} elos declaram "
                     f"referencia de payload a resolver (elos {com})")
+
+    # R0R — o tipo da causa, que o boundary aplica
+    erros_r, declaram_r, sem_tipo = _rr_falhas(contract_reg, event_reg)
+    for f in erros_r:
+        r.add("R0R", ERRO, f)
+    if not erros_r:
+        r.ok("R0R", f"tipo da causa bem formado em {len(declaram_r)} versoes; exigem causation_id e "
+                    f"nao dizem o tipo: {sem_tipo or 'nenhuma'}")
 
     # R0N — uma escala na cadeia (CC-08)
     erros_n, avisos_n = _rn_falhas(const, contract_reg)
