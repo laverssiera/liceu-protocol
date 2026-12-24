@@ -1,8 +1,8 @@
 constitution=1.18.0
-conformance_kit=0.34.2
-registry_checker=1.15.0
+conformance_kit=0.34.3
+registry_checker=1.16.0
 federation_sdk=0.8.0
 boundary_checker=1.1.0
 referencia=1.0.0
-package_date=2026-12-23
+package_date=2026-12-24
 source=repositorio liceu-protocol (ADR-001, decidida em 2026-09-18). Fonte unica; consumidores instalam o pacote, nao copiam.

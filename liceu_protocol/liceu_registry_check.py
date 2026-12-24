@@ -29,6 +29,9 @@ VERIFICACOES
   R10  a cadeia de lineage nao tem conflito (exigido e proibido ao mesmo tempo)
   R0P  owner e allowed_producers do evento sao os do contrato e os da
        Constituicao: dono errado que existe no registro tambem e recusado
+  R0Q  resolvable_refs tem forma que o boundary consegue aplicar: lista nao
+       vazia, caminho que existe no payload_schema, alvo que o Event Registry
+       conhece. Fonte vazia ou com caminho errado e ERRO, nunca "nada a resolver"
   R11  a cadeia causal minima esta completa e ordenada nos DOIS registries; campo exigido a
        montante e proibido a jusante so passa se estiver em
        lineage_chain.colisoes_sancionadas, com motivo e decisao (CC-54)
@@ -82,7 +85,7 @@ import datetime
 
 import yaml
 
-CHECKER_VERSION = "1.15.0"
+CHECKER_VERSION = "1.16.0"
 
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 PRODUCER_ID = re.compile(r"^liceu\.[a-z][a-z0-9-]*$")
@@ -799,6 +802,83 @@ def _rp_falhas(const: dict, contract_reg: dict, event_reg: dict) -> tuple:
     return erros, avisos
 
 
+# R0Q -- A FORMA DE resolvable_refs.
+#
+# Quem RESOLVE a referencia e o boundary do CORE (payload_refs.py, ADR-004). Ele
+# le esta lista, e medido em 2026-12-24 ele le `[]` e um caminho que nao existe no
+# payload como "nada a resolver": a exigencia some e o fato entra. A guarda mora
+# aqui, na fonte, para nenhum kit publicar uma lista que revoga a si mesma.
+def _folha_do_schema(schema: dict, path: str):
+    """Schema do valor sob `path` (`a`, `a.b`, `a[].b`), ou None se nao existe."""
+    for seg in path.split("."):
+        itera = seg.endswith("[]")
+        props = schema.get("properties") if isinstance(schema, dict) else None
+        schema = (props or {}).get(seg[:-2] if itera else seg)
+        if itera and isinstance(schema, dict):
+            schema = schema.get("items")
+        if not isinstance(schema, dict):
+            return None
+    return schema
+
+
+def _e_identificador(folha: dict) -> bool:
+    """string, ou lista de strings: o que o boundary sabe procurar no CORE."""
+    def texto(x):
+        tipo = (x or {}).get("type")
+        return "string" in (tipo if isinstance(tipo, list) else [tipo])
+    return texto(folha) or (folha.get("type") == "array" and texto(folha.get("items")))
+
+
+def _rq_falhas(contract_reg: dict, event_reg: dict) -> tuple:
+    """(erros, contratos_que_declaram). Todas as versoes; nada e consertado."""
+    erros, declaram, nomes = [], set(), set()
+    eventos = event_reg.get("events") or {}
+    versoes = [(f"{cid}@{v}", cid, str(v), c) for cid, vs in (contract_reg.get("contracts") or {}).items()
+               for v, c in vs.items() if isinstance(c, dict)]
+    for nome, cid, v, c in versoes:
+        if "resolvable_refs" not in c:
+            continue
+        lista = c["resolvable_refs"]
+        if not isinstance(lista, list) or not lista:
+            erros.append(f"{nome}: resolvable_refs vazio ou nao e lista ({lista!r}): "
+                         f"seria lido como 'nada a resolver'")
+            continue
+        for i, item in enumerate(lista):
+            onde = f"{nome}: resolvable_refs[{i}]"
+            path = item.get("path") if isinstance(item, dict) else None
+            alvos = item.get("must_resolve_to") if isinstance(item, dict) else None
+            if not isinstance(path, str) or not path:
+                erros.append(f"{onde} sem path")
+                continue
+            folha = _folha_do_schema(c.get("payload_schema") or {}, path)
+            if folha is None:
+                erros.append(f"{onde}: o caminho {path!r} nao existe no payload_schema")
+            elif not _e_identificador(folha):
+                erros.append(f"{onde}: {path!r} nao e string nem lista de strings")
+            if not isinstance(alvos, list) or not alvos:
+                erros.append(f"{onde} sem must_resolve_to")
+                continue
+            for alvo in alvos:
+                et, pr = ((alvo.get("event_type"), alvo.get("producer"))
+                          if isinstance(alvo, dict) else (None, None))
+                if et not in eventos:
+                    erros.append(f"{onde}: event_type {et!r} nao esta no Event Registry")
+                elif pr not in (eventos[et].get("allowed_producers") or [eventos[et].get("owner")]):
+                    erros.append(f"{onde}: {pr!r} nao pode produzir {et}")
+            declaram.add((cid, v))
+            nomes.add(path.split(".")[-1])
+    # O campo que um contrato resolve nao pode ficar solto em outro ACTIVE.
+    for nome, cid, v, c in versoes:
+        if c.get("status") != "ACTIVE" or (cid, v) in declaram or "resolvable_refs" in c:
+            continue
+        for campo in sorted(nomes):
+            folha = _folha_do_schema(c.get("payload_schema") or {}, campo)
+            if folha is not None and _e_identificador(folha):
+                erros.append(f"{nome}: {campo} e referencia resolvida em outro contrato e aqui "
+                             f"nao tem resolvable_refs")
+    return erros, declaram
+
+
 def _r11_colisoes(cadeia, eventos, versoes_por_id, sancionadas) -> list:
     """[(nivel, msg)] das colisoes exigido-a-montante x proibido-a-jusante."""
     validas, out = {}, []
@@ -1222,6 +1302,18 @@ def verificar(const, prod_reg, contract_reg, event_reg, ledger, hashes) -> Resul
                        if isinstance(it, dict) and it.get("estado") == "PENDENTE"})
         r.ok("R0M", f"{len(impl)} evento(s) IMPLEMENTED com a promocao registrada no ledger"
                     + (f"; evidencia ainda PENDENTE: {pend}" if pend else ""))
+
+    # R0Q — a forma de resolvable_refs, a lista que o boundary aplica
+    erros_q, declaram_q = _rq_falhas(contract_reg, event_reg)
+    for f in erros_q:
+        r.add("R0Q", ERRO, f)
+    if not erros_q:
+        cadeia_q = const["minimum_federated_causal_thread"]["cadeia"]
+        com = [i for i, ev in enumerate(cadeia_q, 1)
+               if (eventos.get(ev, {}).get("contract_id"),
+                   str(eventos.get(ev, {}).get("contract_version"))) in declaram_q]
+        r.ok("R0Q", f"resolvable_refs bem formado; {len(com)} de {len(cadeia_q)} elos declaram "
+                    f"referencia de payload a resolver (elos {com})")
 
     # R0N — uma escala na cadeia (CC-08)
     erros_n, avisos_n = _rn_falhas(const, contract_reg)
