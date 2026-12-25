@@ -1,6 +1,6 @@
 meta:
   artifact: LICEU_CONTRACT_REGISTRY
-  registry_version: 3.3.0
+  registry_version: 3.4.0
   fase: P2.1
   data: '2026-08-29'
   constitution_version: 1.18.0
@@ -28,6 +28,11 @@ meta:
     por decisao: exigir forcaria preenchimento, e preenchimento sob pressao produz referencia inventada.
     Ausencia honesta e melhor que referencia falsa.'
   indexacao: contract_id -> contract_version -> definicao
+  changelog_3_4_0: 'MINOR do registry (2026-12-25): john.recommendation 2.1.0 declara causation_must_resolve_to
+    archimedes.planning.state.authoritative / liceu.archimedes. Decisao do titular de 2026-12-25: a recomendacao
+    nasce do ESTADO, na ordem que a ADR-004 ja descreve; a evidencia segue em evidence_refs. Nenhum campo,
+    schema ou obrigacao nova. Sai da lista de quem falta no changelog 3.3.0. LIMITE: confere tipo e produtor
+    da causa, nao que a evidencia citada seja a que sustentou aquele estado.'
   changelog_3_3_0: 'MINOR do registry (2026-12-24): causation_must_resolve_to (chave nova, da versao do
     contrato): o par (event_type, producer) que o causation_id tem de encontrar no CORE. Ate aqui a
     causa tipada era so prosa em authority_invariants, e o boundary aceitava evidencia da CEFEIDA causada
@@ -751,6 +756,9 @@ contracts:
       - trace_id
       - causation_id
       - decision_id
+      causation_must_resolve_to:
+      - event_type: archimedes.planning.state.authoritative
+        producer: liceu.archimedes
       resolvable_refs:
       - path: evidence_refs
         must_resolve_to:

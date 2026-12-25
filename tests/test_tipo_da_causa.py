@@ -12,6 +12,7 @@ from tests.test_verificador_da_cadeia import Base
 PROPOSTA = "archimedes.planning.proposal.published"
 ESTADO = "archimedes.planning.state.authoritative"
 EVIDENCIA = "cefeida.evidence.published"
+RECOMENDACAO = "john.recommendation.generated"
 CHAVE = "causation_must_resolve_to"
 
 
@@ -31,8 +32,9 @@ class TipoDaCausa(Base):
         self.assertEqual(self.erros(), [])
         ok = [m for m, _ in self.itens("R0R", "OK")]
         self.assertEqual(len(ok), 1)
-        self.assertIn("bem formado em 3 versoes", ok[0])
-        self.assertIn("liceu.john.recommendation@2.1.0", ok[0])
+        self.assertIn("bem formado em 4 versoes", ok[0])
+        self.assertIn("liceu.anchor.authorization@", ok[0])
+        self.assertNotIn("liceu.john.recommendation@2.1.0", ok[0])
         self.assertNotIn("liceu.cefeida.evidence@", ok[0])
         self.assertNotIn("RETIRED", ok[0])
         self.assertNotIn("liceu.john.recommendation@2.0.0", ok[0])
@@ -42,10 +44,18 @@ class TipoDaCausa(Base):
         self.assertEqual(self.pares(ESTADO), [(PROPOSTA, "liceu.archimedes")])
         self.assertEqual(self.pares(EVIDENCIA), [(PROPOSTA, "liceu.archimedes")])
 
+    def test_a_recomendacao_nasce_do_estado_e_cita_a_evidencia(self):
+        # Decisao do titular de 2026-12-25: a causa e o ESTADO. A evidencia nao e
+        # causa, e continua a ser referencia do payload que o boundary resolve.
+        self.assertEqual(self.pares(RECOMENDACAO), [(ESTADO, "liceu.archimedes")])
+        refs = self.contrato(RECOMENDACAO)["resolvable_refs"]
+        self.assertEqual([(r["path"], r["must_resolve_to"]) for r in refs],
+                         [("evidence_refs", [{"event_type": EVIDENCIA, "producer": "liceu.cefeida"}])])
+
     def test_apagar_a_chave_aparece_na_lista_de_quem_falta(self):
         del self.contrato(EVIDENCIA)[CHAVE]
         ok = [m for m, _ in self.itens("R0R", "OK")]
-        self.assertIn("bem formado em 2 versoes", ok[0])
+        self.assertIn("bem formado em 3 versoes", ok[0])
         self.assertIn("liceu.cefeida.evidence@2.0.0", ok[0])
 
     def test_vazio_nunca_e_qualquer_causa(self):
