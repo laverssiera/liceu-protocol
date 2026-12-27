@@ -32,8 +32,10 @@ class TipoDaCausa(Base):
         self.assertEqual(self.erros(), [])
         ok = [m for m, _ in self.itens("R0R", "OK")]
         self.assertEqual(len(ok), 1)
-        self.assertIn("bem formado em 4 versoes", ok[0])
-        self.assertIn("liceu.anchor.authorization@", ok[0])
+        self.assertIn("bem formado em 7 versoes", ok[0])
+        self.assertIn("liceu.legal.admissibility@1.0.0", ok[0])
+        self.assertNotIn("liceu.anchor.authorization@", ok[0])
+        self.assertNotIn("liceu.opera.execution@", ok[0])
         self.assertNotIn("liceu.john.recommendation@2.1.0", ok[0])
         self.assertNotIn("liceu.cefeida.evidence@", ok[0])
         self.assertNotIn("RETIRED", ok[0])
@@ -55,7 +57,7 @@ class TipoDaCausa(Base):
     def test_apagar_a_chave_aparece_na_lista_de_quem_falta(self):
         del self.contrato(EVIDENCIA)[CHAVE]
         ok = [m for m, _ in self.itens("R0R", "OK")]
-        self.assertIn("bem formado em 3 versoes", ok[0])
+        self.assertIn("bem formado em 6 versoes", ok[0])
         self.assertIn("liceu.cefeida.evidence@2.0.0", ok[0])
 
     def test_vazio_nunca_e_qualquer_causa(self):

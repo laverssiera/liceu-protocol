@@ -35,6 +35,8 @@ VERIFICACOES
   R0R  causation_must_resolve_to tem forma que o boundary consegue aplicar:
        lista nao vazia, alvo que o Event Registry conhece, produtor que pode
        produzi-lo, e causation_id obrigatorio no envelope do mesmo contrato
+  R0S  toda posicao da cadeia minima, menos a primeira, declara o vinculo com a
+       anterior (causation_must_resolve_to ou resolvable_refs). Ausencia e ERRO
   R11  a cadeia causal minima esta completa e ordenada nos DOIS registries; campo exigido a
        montante e proibido a jusante so passa se estiver em
        lineage_chain.colisoes_sancionadas, com motivo e decisao (CC-54)
@@ -88,7 +90,7 @@ import datetime
 
 import yaml
 
-CHECKER_VERSION = "1.17.0"
+CHECKER_VERSION = "1.18.0"
 
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 PRODUCER_ID = re.compile(r"^liceu\.[a-z][a-z0-9-]*$")
@@ -921,6 +923,61 @@ def _rr_falhas(contract_reg: dict, event_reg: dict) -> tuple:
     return erros, declaram, sorted(sem_tipo)
 
 
+# R0S -- O VINCULO COM A POSICAO ANTERIOR (titular, 2026-12-27).
+#
+# R0Q e R0R conferem a FORMA do que foi declarado, e R11 a ordem das posicoes.
+# Nada perguntava se a posicao n+1 declara de onde vem: ate o registry 3.4.0 os
+# elos 4 e 5 so o diziam em prosa, que o boundary nao aplica.
+#
+# A posicao anterior e o fato dela, ou o antecedente dela (precede_elo) do MESMO
+# dono: a ADR-004 manda a evidencia nascer da PROPOSTA do ARCHIMEDES, e nao do
+# estado nem do pedido do HUB, que tambem antecede o elo 1.
+def _caminho_obrigatorio(schema: dict, path: str) -> bool:
+    """O valor sob `path` sempre existe num payload valido? Referencia opcional
+    so resolve quando presente, e vinculo que se pode omitir nao e vinculo."""
+    for seg in path.split("."):
+        nome, itera = (seg[:-2], True) if seg.endswith("[]") else (seg, False)
+        if nome not in (schema.get("required") or []):
+            return False
+        schema = (schema.get("properties") or {}).get(nome) or {}
+        if schema.get("type") == "array" and not schema.get("minItems"):
+            return False
+        schema = (schema.get("items") or {}) if itera else schema
+    return True
+
+
+def _rs_falhas(const: dict, contract_reg: dict, event_reg: dict) -> tuple:
+    """(erros, {posicao: por_onde}). So acusa; nenhum vinculo e deduzido da prosa."""
+    erros, por_onde = [], {}
+    eventos = event_reg.get("events") or {}
+    cadeia = const["minimum_federated_causal_thread"]["cadeia"]
+    for n, ev in enumerate(cadeia[1:], 2):
+        anterior = cadeia[n - 2]
+        dono = eventos.get(anterior, {}).get("owner")
+        servem = {anterior} | {x for x, e in eventos.items()
+                               if e.get("precede_elo") == n - 1 and e.get("owner") == dono}
+        # Toda versao que ainda publica: a DEPRECATED sem vinculo seria o desvio.
+        versoes = (contract_reg.get("contracts") or {}).get(eventos.get(ev, {}).get("contract_id")) or {}
+        for v, c in versoes.items():
+            if not isinstance(c, dict) or c.get("status") == "RETIRED":
+                continue
+            vias = [("causation_id", c.get("causation_must_resolve_to"))]
+            vias += [(i.get("path"), i.get("must_resolve_to")) for i in c.get("resolvable_refs") or []
+                     if isinstance(i, dict) and isinstance(i.get("path"), str)
+                     and _caminho_obrigatorio(c.get("payload_schema") or {}, i["path"])]
+            # Uma lista de alvos e "qualquer destes": so amarra se TODOS servem.
+            tipos = {campo: {a.get("event_type") for a in alvos if isinstance(a, dict)}
+                     for campo, alvos in vias if isinstance(alvos, list)}
+            boas = [campo for campo, ts in tipos.items() if ts and ts <= servem]
+            if boas:
+                por_onde.setdefault(n, boas)
+                continue
+            ditos = sorted({str(x) for ts in tipos.values() for x in ts})
+            erros.append(f"posicao {n} ({ev}, contrato {v}) nao declara vinculo com a posicao {n - 1} "
+                         f"({' ou '.join(sorted(servem))}); declara: {', '.join(ditos) or 'nada'}")
+    return erros, por_onde
+
+
 def _r11_colisoes(cadeia, eventos, versoes_por_id, sancionadas) -> list:
     """[(nivel, msg)] das colisoes exigido-a-montante x proibido-a-jusante."""
     validas, out = {}, []
@@ -1364,6 +1421,15 @@ def verificar(const, prod_reg, contract_reg, event_reg, ledger, hashes) -> Resul
     if not erros_r:
         r.ok("R0R", f"tipo da causa bem formado em {len(declaram_r)} versoes; exigem causation_id e "
                     f"nao dizem o tipo: {sem_tipo or 'nenhuma'}")
+
+    # R0S — o vinculo de cada posicao com a anterior
+    erros_s, por_onde = _rs_falhas(const, contract_reg, event_reg)
+    for f in erros_s:
+        r.add("R0S", ERRO, f)
+    if not erros_s:
+        r.ok("R0S", f"{len(por_onde)} de {len(const['minimum_federated_causal_thread']['cadeia']) - 1} "
+                    f"posicoes com anterior declaram o vinculo: "
+                    + "; ".join(f"{n} por {', '.join(c)}" for n, c in por_onde.items()))
 
     # R0N — uma escala na cadeia (CC-08)
     erros_n, avisos_n = _rn_falhas(const, contract_reg)
