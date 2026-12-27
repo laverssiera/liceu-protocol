@@ -177,6 +177,8 @@ Item a item do §7, com os ajustes que o dono fez ao texto:
 
 **Emenda (2026-12-25) — a recomendação nasce do estado.** O titular decidiu que a causa de `john.recommendation.generated` é `archimedes.planning.state.authoritative`, produzido por `liceu.archimedes`; a evidência da CEFEIDA fica em `evidence_refs`, que continua a resolver. É a ordem já descrita acima: proposta → evidência → estado → recomendação. O contrato 2.1.0 passa a declarar o par. Limite: o boundary não confere se a evidência citada é a que sustentou aquele estado.
 
+**Emenda (2026-12-27) — toda posição declara a anterior.** O titular decidiu que cada posição da cadeia mínima, menos a primeira, declara o vínculo com a anterior, e que a ausência é erro (R0S). `anchor.authorization` declara a causa `john.recommendation.generated`, e `opera.execution` a causa `anchor.authorization.granted`: as duas já estavam escritas em prosa nos contratos. Para a evidência, a anterior é a **proposta**, como esta ADR decide: o R0S aceita o antecedente da posição quando o dono é o mesmo, e recusa o pedido do HUB. Limite: o boundary confere tipo e produtor da causa, não que a decisão seja GRANTED.
+
 ### 8.1 Extensão futura registrada, não implementada — R-VALIDITY
 
 Resolver prova que o fato **existe** com o tipo e o produtor exigidos. Não prova que está **válido**: uma `cefeida.evidence.published` SUPERSEDED (ou retratada, quando isso existir) resolve e passa no boundary e no ARCHIMEDES. Validade é dimensão própria (C6-SM-01 `knowledge_validity`). Quando houver fato de supersessão/retratação, `must_resolve_to` ganha uma condição de validade — não antes, para não inventar estado que nenhum contrato produz.
