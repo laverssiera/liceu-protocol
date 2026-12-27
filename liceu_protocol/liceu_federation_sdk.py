@@ -120,6 +120,27 @@ O token vai so no corpo do POST: fora do envelope, do fingerprint e do JetStream
 Identifica uma decisao aberta, nao o conteudo do fato.
 
 =============================================================================
+AS REFERENCIAS RESOLVEM NA ORIGEM  (condicao 4 do portao S9 — SDK 0.9.0)
+=============================================================================
+
+O contrato declara para onde cada referencia aponta (`causation_must_resolve_to`
+e `resolvable_refs`). Ate 0.8.0 o SDK nao lia nenhuma das duas, e o produtor so
+sabia do erro pelo 422 do CORE. Agora publish() e consumir() buscam cada fato
+citado NO CORE e conferem tipo e produtor; a escala da causa e a do fato LIDO,
+e o fato nao pode subir acima dela (validar_descida, do Conformance Kit):
+
+    ausente onde o contrato exige  -> ConformanceError
+    ausente onde e opcional        -> passa, e sai em `origens.descobertas` (UNCOVERED)
+    citada e inexistente           -> ReferenciaError (nao_encontrada)
+    outro tipo ou outro produtor   -> ReferenciaError (divergente)
+    escala acima da causa          -> ConformanceError (G6)
+    o CORE nao respondeu           -> ReadError: nao saber nao e "nao existe"
+
+Nada disso vem do contexto do pedido: atributo que a origem nao traz sai None.
+O CORE segue sendo a autoridade e confere de novo no publish. O SDK NAO confere
+se a autorizacao concede (GRANTED), se venceu ou se foi revogada.
+
+=============================================================================
 UM FATO, DOIS CAMINHOS
 =============================================================================
 
@@ -137,12 +158,13 @@ import hashlib
 import json
 import os
 import sys
+import urllib.parse
 import uuid
 import datetime
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-SDK_VERSION = "0.8.0"
+SDK_VERSION = "0.9.0"
 
 # Variaveis canonicas. Aliases sao PROIBIDOS: ARCHIMEDES aceitava
 # FEDERATION_API_URL / CANONICAL_SERVICE_SECRET, que nenhum outro monolito
@@ -224,7 +246,46 @@ class TokenDeDecisaoError(FederationError):
 
 
 class ReadError(FederationError):
-    """Leitura canonica falhou. Fail-closed: nunca degrada para banco local."""
+    """Leitura canonica falhou. Fail-closed: nunca degrada para banco local.
+
+    `http_status` separa "o CORE disse que nao existe" (404) de "o CORE nao
+    respondeu": so o primeiro autoriza dizer que o fato nao existe."""
+
+    def __init__(self, mensagem: str, *, http_status: int | None = None):
+        super().__init__(mensagem)
+        self.http_status = http_status
+
+
+class ReferenciaError(FederationError):
+    """Uma referencia que o contrato declara nao resolveu no CORE. O texto usa o
+    vocabulario do 422 do boundary."""
+
+    def __init__(self, path: str, ref: Any, codigo: str, *, achado: str = "", esperado: str = ""):
+        self.path, self.ref, self.codigo = path, ref, codigo
+        self.achado, self.esperado = achado, esperado
+        super().__init__(
+            f"lineage_reference_not_found:{path}:{ref}" if codigo == "nao_encontrada" else
+            f"lineage_reference_mismatch:{path}:{ref}:found={achado}:expected={esperado}")
+
+
+@dataclass(frozen=True)
+class FatoDeOrigem:
+    """O que o CORE devolveu para uma referencia. Todo campo e LIDO dele."""
+
+    event_id: str
+    event_type: str | None
+    producer: str | None
+    scale: str | None
+    observed_at: str | None
+
+
+@dataclass(frozen=True)
+class Origens:
+    """`resolvidas`: caminho concreto (`candidates[0].evidence_refs[1]`) -> fato.
+    `descobertas`: caminhos opcionais sem referencia nenhuma, isto e, UNCOVERED."""
+
+    resolvidas: dict = field(default_factory=dict)
+    descobertas: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -410,6 +471,37 @@ class ContractResolver:
 
 
 # ---------------------------------------------------------------------------
+# Referencias declaradas pelo contrato
+# ---------------------------------------------------------------------------
+
+def _pares(alvos: Any, onde: str) -> tuple:
+    """[(event_type, producer)] declarados. Declaracao malformada e erro: lida
+    como "nada a conferir", revogaria a exigencia parecendo cumpri-la."""
+    if not isinstance(alvos, list) or not alvos:
+        raise ContractError(f"{onde}: vazio ou nao e lista")
+    pares = tuple((a.get("event_type"), a.get("producer")) if isinstance(a, dict) else (None, None)
+                  for a in alvos)
+    if not all(isinstance(x, str) and x for par in pares for x in par):
+        raise ContractError(f"{onde}: exige event_type E producer")
+    return pares
+
+
+def _referencias(no: Any, segmentos: list, aqui: str = "") -> tuple[list, list]:
+    """([(caminho concreto, valor)], [caminhos sem valor]) sob um `path` como
+    `candidates[].evidence_refs`."""
+    if no is None or no == []:
+        return [], [".".join([aqui, *segmentos])]
+    if isinstance(no, list):
+        partes = [_referencias(x, segmentos, f"{aqui}[{i}]") for i, x in enumerate(no)]
+        return [a for p in partes for a in p[0]], [v for p in partes for v in p[1]]
+    if not segmentos:
+        return [(aqui, no)], []
+    chave = segmentos[0].removesuffix("[]")
+    return _referencias(no.get(chave) if isinstance(no, dict) else None, segmentos[1:],
+                        f"{aqui}.{chave}" if aqui else chave)
+
+
+# ---------------------------------------------------------------------------
 # Cliente
 # ---------------------------------------------------------------------------
 
@@ -427,6 +519,8 @@ class PublishResult:
     idempotent: bool | None = None
     violations: list = field(default_factory=list)
     conformance: dict = field(repr=False, default_factory=dict)
+    # Os fatos que as referencias deste envelope citam, LIDOS do CORE (0.9.0).
+    origens: Origens | None = None
 
     @property
     def outcome(self) -> str:
@@ -619,11 +713,12 @@ class FederationClient:
                 "alternativo para verificar persistencia."
             )
         r = self._http("GET",
-                       f"{self.cfg.api_url}/federation/events/{event_id}",
+                       f"{self.cfg.api_url}/federation/events/{urllib.parse.quote(event_id, safe='')}",
                        None, self.cfg)
         if r.get("status") != 200:
             raise ReadError(
-                f"leitura canonica falhou para {event_id}: HTTP {r.get('status')}"
+                f"leitura canonica falhou para {event_id}: HTTP {r.get('status')}",
+                http_status=r.get("status"),
             )
         corpo = r.get("body") or {}
         item = corpo.get("item")
@@ -633,6 +728,78 @@ class FederationClient:
                 f"da resposta como o evento."
             )
         return item
+
+    # -- referencias: resolvidas na origem -----------------------------------
+    def _origem(self, path: str, ref: Any, pares: tuple | None) -> FatoDeOrigem:
+        """O fato citado, lido do CORE. `pares` None: o contrato nao diz o tipo,
+        e so a existencia e conferida, como no boundary."""
+        if not isinstance(ref, str) or not ref.strip():
+            raise ReferenciaError(path, repr(ref), "nao_encontrada")
+        try:
+            item = self.get_event(ref)
+        except ReadError as e:
+            if e.http_status == 404:
+                raise ReferenciaError(path, ref, "nao_encontrada") from None
+            raise
+        if ref not in (item.get("event_id"), item.get("id")):
+            raise ReadError(f"o CORE devolveu {item.get('event_id')!r} para a referencia {ref!r}")
+        fato = FatoDeOrigem(event_id=item.get("event_id") or ref, event_type=item.get("event_type"),
+                            producer=item.get("producer"), scale=item.get("scale"),
+                            observed_at=item.get("observed_at"))
+        if pares is not None and (fato.event_type, fato.producer) not in pares:
+            raise ReferenciaError(path, ref, "divergente", achado=f"{fato.event_type}@{fato.producer}",
+                                  esperado="|".join(f"{t}@{p}" for t, p in pares))
+        return fato
+
+    def resolver_referencias(self, envelope: dict) -> Origens:
+        """Aplica ao envelope o que a versao do contrato declara sobre a causa e
+        sobre as referencias do payload. Ver AS REFERENCIAS RESOLVEM NA ORIGEM."""
+        cid, versao = envelope.get("contract_id"), envelope.get("contract_version")
+        ct = ((self._cr.get("contracts") or {}).get(cid) or {}).get(versao)
+        if not isinstance(ct, dict):
+            raise ContractError(f"{cid}@{versao} nao existe no registry: sem ele nao ha o que resolver")
+        # G4 primeiro: o que ainda faltar depois dele, o contrato deixou opcional.
+        try:
+            self._conf.validar_schema(envelope.get("payload"), ct["payload_schema"])
+        except self._conf.Rejeicao as e:
+            raise ConformanceError(str(e)) from None
+
+        resolvidas, descobertas = {}, []
+        causa_id = envelope.get("causation_id")
+        chave = "causation_must_resolve_to"
+        pares = _pares(ct[chave], f"{cid}@{versao}: {chave}") if chave in ct else None
+        if causa_id is not None:
+            causa = resolvidas["causation_id"] = self._origem("causation_id", causa_id, pares)
+            try:
+                self._conf.validar_descida(
+                    [envelope, {"event_id": causa_id, "scale": causa.scale}], self._cr)
+            except self._conf.Rejeicao as e:
+                raise ConformanceError(str(e)) from None
+        elif pares is not None:
+            raise ConformanceError(f"{cid}@{versao}: causation_id ausente, e o contrato declara a causa")
+
+        chave = "resolvable_refs"
+        specs = ct.get(chave, [])
+        if chave in ct and (not isinstance(specs, list) or not specs):
+            raise ContractError(f"{cid}@{versao}: {chave} vazio ou nao e lista")
+        for i, spec in enumerate(specs):
+            onde = f"{cid}@{versao}: {chave}[{i}]"
+            path = spec.get("path") if isinstance(spec, dict) else None
+            if not isinstance(path, str) or not path:
+                raise ContractError(f"{onde}: sem path")
+            pares = _pares(spec.get("must_resolve_to"), onde)
+            achadas, ausentes = _referencias(envelope["payload"], path.split("."))
+            descobertas += ausentes
+            for concreto, ref in achadas:
+                resolvidas[concreto] = self._origem(concreto, ref, pares)
+        return Origens(resolvidas, tuple(descobertas))
+
+    def consumir(self, event_id: str) -> tuple[dict, Origens]:
+        """Le um fato e resolve as referencias DELE: (envelope gravado, origens)."""
+        gravado = self.get_event(event_id).get("payload")
+        if not isinstance(gravado, dict) or "contract_id" not in gravado:
+            raise ReadError(f"{event_id}: o item nao traz o envelope gravado em `payload`")
+        return gravado, self.resolver_referencias(gravado)
 
     def get_events_by_type(self, event_type: str, *, limit: int = 1,
                            offset: int = 0) -> "TypeQueryResult":
@@ -749,6 +916,7 @@ class FederationClient:
         if self._http is None:
             raise ConfigError("transporte HTTP ausente — o SDK nao publica "
                               "por caminho alternativo nem grava localmente")
+        origens = self.resolver_referencias(env)  # idem: nada sai com origem errada
 
         # O servidor usa `producer`; o envelope canonico usa `producer_id`.
         # Mapear no boundary evita que o campo seja descartado em silencio.
@@ -831,6 +999,7 @@ class FederationClient:
             idempotent=bool(idempotent) if idempotent is not None else None,
             violations=violations,
             conformance=conformance,
+            origens=origens,
         )
 
 
@@ -844,6 +1013,18 @@ def _self_test() -> int:
 
     cr = yaml.safe_load(open("liceu_contract_registry.yaml", encoding="utf-8"))
 
+    # Os fatos que as recomendacoes abaixo citam, na forma do CORE.
+    origens = {i: {"event_id": i, "event_type": t, "producer": p, "scale": "REGIONAL"}
+               for i, t, p in (
+                   ("c1", "archimedes.planning.state.authoritative", "liceu.archimedes"),
+                   ("c-estado-1", "archimedes.planning.state.authoritative", "liceu.archimedes"),
+                   ("e1", "cefeida.evidence.published", "liceu.cefeida"),
+                   ("ev-cefeida-1", "cefeida.evidence.published", "liceu.cefeida"))}
+
+    def origem(metodo, url):
+        fato = origens.get(url.rsplit("/federation/events/", 1)[-1])
+        return {"status": 200, "body": {"item": fato}} if metodo == "GET" and fato else None
+
     enviados: list[dict] = []
     propagados: list[tuple[str, dict]] = []
 
@@ -854,6 +1035,8 @@ def _self_test() -> int:
         assert cfg.api_secret, "secret ausente"
         if "/core-dna/contracts/" in url:
             return {"status": 200}
+        if metodo == "GET":
+            return origem(metodo, url) or {"status": 404}
         enviados.append(body)
         return {"status": 201}
 
@@ -954,6 +1137,24 @@ def _self_test() -> int:
                               {k: v for k, v in _env_esc.items() if k != "envelope_fingerprint"}))
          else (_ for _ in ()).throw(ConformanceError("scale fora do envelope ou do fingerprint")))
 
+    # -- referencias resolvidas na origem (SDK 0.9.0) -------------------------
+    def _ref(artefato, causa="c1", evidencia="e1", escala="REGIONAL"):
+        return cli.publish("liceu.john.recommendation", {**_rec_ok, "evidence_refs": [evidencia]}, artefato,
+                           lineage={"causation_id": causa, "decision_id": "d1"}, scale=escala)
+    caso("REFERENCIA: causa e evidencia existem e sao do tipo declarado", True, lambda: _ref("art-ref-1"))
+    antes_ref = len(enviados)
+    caso("REFERENCIA: evidencia que o CORE nao tem -> rejeita", False,
+         lambda: _ref("art-ref-2", evidencia="nao-existe"))
+    caso("REFERENCIA: a causa e uma evidencia, e o contrato pede o estado -> rejeita", False,
+         lambda: _ref("art-ref-3", causa="e1"))
+    origens["c1"]["scale"] = "LOCAL"
+    caso("REFERENCIA: mesmo pedido, origem agora LOCAL -> a escala e lida do fato, rejeita", False,
+         lambda: _ref("art-ref-1"))
+    origens["c1"]["scale"] = "REGIONAL"
+    ok_rede = len(enviados) == antes_ref
+    resultados.append(("referencia recusada nao chega ao POST", ok_rede))
+    print(f"  [{'OK  ' if ok_rede else 'FALHA'}] referencia   nenhuma das recusas chegou ao POST")
+
     # -- caminho feliz -------------------------------------------------------
     resultado: dict = {}
 
@@ -964,7 +1165,7 @@ def _self_test() -> int:
              "recommended_alternative_id": "A", "confidence": 0.82,
              "rationale": [{"factor": "perdas", "weight": 0.6}],
              "evidence_refs": ["ev-cefeida-1"], "method_version": "test-method/0.0", "dissent": {"contributing_domains": ["cefeida"], "unanimous": True}},
-            "art-ok", lineage={"causation_id": "c-cefeida-1", "decision_id": "d1", "scale": "LOCAL"})
+            "art-ok", lineage={"causation_id": "c-estado-1", "decision_id": "d1", "scale": "LOCAL"})
         resultado["r"] = r
 
     caso("JOHN publica recomendacao valida", True, feliz)
@@ -1055,6 +1256,8 @@ def _self_test() -> int:
                                             "items": fatia}}
         if metodo == "GET" and "/federation/events/" in url:
             eid = url.rsplit("/", 1)[-1]
+            if eid in origens:
+                return origem(metodo, url)
             if eid not in armazenado:
                 return {"status": 404}
             return {"status": 200, "body": {"status": "ok",
@@ -1346,6 +1549,8 @@ def _self_test() -> int:
                 "status": "ok", "authority_epoch": estado["vigente"], "token_seq": estado["seq"],
                 "decision_token": f"emitido-{estado['seq']}", "resource": body.get("resource") or cfg.producer_id}
             return {"status": estado.get("status_abrir", 200), "body": corpo}
+        if metodo == "GET":
+            return origem(metodo, url) or {"status": 404}
         enviados_a.append(body)
         if estado.get("recusa_token"):
             return {"status": 409, "body": {"detail": dict(estado["recusa_token"])}}
@@ -1438,6 +1643,8 @@ def _self_test() -> int:
         def http_col(metodo, url, body, cfg):
             if "/core-dna/contracts/" in url:
                 return {"status": 200}
+            if metodo == "GET":
+                return origem(metodo, url) or {"status": 404}
             return {"status": 409, "body": {"event_id": body.get("event_id"), "diverging_fields": ["payload_hash"]}}
         FederationClient(cfg, ContractResolver(cr, http_col), conf, cr, http_col, None).publish(
             "liceu.john.recommendation", rec, "art-col", lineage=lin)
