@@ -10,7 +10,7 @@ meta:
   contract_registry_sha256: 0a31482dc712f94d69a9fe4631a66ef66568355f77c93fdf178b64d8ac50b8c1
   constitution_compatibility: 'compativel com 1.12.0: fronteira do ANCHOR precisada, envelope atribuido
     ao CORE, camadas transversais e core_dna acrescentados. Nenhuma capacidade, teto ou contrato alterado.'
-  versao: 1.12.0
+  versao: 1.13.0
   nota_versao: campo unico e monotonico. Antes havia registry_version=1.1.0 e versao=1.2.0 simultaneos,
     e a versao anterior (1.3.0) era superior a nova declarada.
 events:
@@ -63,6 +63,24 @@ events:
       recibo_sha256: 2f1c3dde213f243558ba9ca7b2ee257ee8d906e5070928138342bd8cce339526
       limite: 'recibo de laboratorio (decisao do titular, 2026-11-29): prova a origem e a integridade do
         arquivo, nao a execucao verificavel por terceiro. CORE no kit 0.31.0, produtores no 0.32.0.'
+    - forma: CI
+      repo: Archimedes-ImobTech-LICEU-6.0-
+      producer_sha: f3e21cbe51ead452c2e606423cb1da1e75b583e8
+      test: 'infra/laboratorio/elo1_conformance.py do CORE: C1..C5 e M, no kit vigente'
+      passed_at: '2026-12-26'
+      contra: PRODUTOR_REAL
+      run_repo: LICEU_6.0_CONSTRUTORA_VIRTUAL
+      run_id: '51983881548'
+      job_id: '160726490944'
+      run_head: e49cc43855ba74210a9c58a32673a0e9210e1419
+      linha_literal: 'CONFORMANCE: PASSOU | kit 0.36.0 | conformance 6 de 6; elos 3 de 4; atributos lidos 4 de 4, INDETERMINADO: nenhum'
+      escopo: conformance 6 de 6; elos 3 de 4 (nao medidos, por nao atravessados, 3->4 e 4->5); atributos lidos 4 de 4
+      recibo_sha256: 44aa03749576aead905c43956eddd4d1abb20418d18fbc8b578fb3112a35527e
+      superficie_do_produtor_sha256: cc1539f9f8d0401c154bc5d241f42e57cac56bafd1030923fb04fdad41bdd949
+      prova: PRF-0676
+      limite: 'ESTRUTURAL. O estudo da rodada saiu INDETERMINADO, e o titular decidiu em 2026-12-26 que substantiva
+        exige conteudo que vale: este recibo nao conta como elo substantivo. CORE descartavel com SQLite, no
+        kit 0.36.0; produtores no 0.35.0. O repositorio do run e privado, e o anexo expira em 2027-03-26.'
     posicao_na_cadeia: 1
     contract_lifecycle: DECLARED
   cefeida.evidence.published:
