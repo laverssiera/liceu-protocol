@@ -10,7 +10,7 @@ meta:
   contract_registry_sha256: 0a31482dc712f94d69a9fe4631a66ef66568355f77c93fdf178b64d8ac50b8c1
   constitution_compatibility: 'compativel com 1.12.0: fronteira do ANCHOR precisada, envelope atribuido
     ao CORE, camadas transversais e core_dna acrescentados. Nenhuma capacidade, teto ou contrato alterado.'
-  versao: 1.13.0
+  versao: 1.14.0
   nota_versao: campo unico e monotonico. Antes havia registry_version=1.1.0 e versao=1.2.0 simultaneos,
     e a versao anterior (1.3.0) era superior a nova declarada.
 events:
@@ -98,12 +98,35 @@ events:
     para_implemented:
       teste: 'conformance do contrato liceu.cefeida.evidence@2.0.0 (inclui observed_at e causation_id = versao da proposta) contra o fato publicado pela CEFEIDA'
       falta:
-      - 'o fato ja foi publicado pelo produtor real no laboratorio (CC-50, infra/laboratorio/prova-cc50-conformance-elo1.json no CORE, passo 3_cefeida, event_id b2b026cd-46dc-5749-bd88-c657c0c627c2), mas o conformance C1..C4 do CC-50 foi aplicado SO ao evento da posicao 1'
-      - 'aplicar o conformance a esse fato e gravar o recibo com o producer_sha da CEFEIDA'
+      - 'decisao do titular de promover: em 2026-12-27 ele escolheu registrar so o recibo, sem mudar o status'
+      - 'o fato conferido e SINTETICO e foi publicado em laboratorio; o fato b2b026cd-46dc-5749-bd88-c657c0c627c2 (CC-50, 2026-11-29), citado aqui ate a versao 1.13.0, tem so a referencia gravada, sem envelope, e nao pode ser conferido'
       medido_em:
-        commit: 144cdda0e958de1db8124a80265bf7443aac58d8
-        data: '2026-11-30'
-    conformance_tests: []
+        commit: 37cce95c2201142caa23bd43cace7489804d810c
+        data: '2026-12-27'
+    conformance_tests:
+    - forma: LABORATORIO
+      repo: 3C273-Analytics-Data-Science
+      producer_sha: 7a3a0e9dc5e9a18e61709b55f7470955e56be27f
+      test: 'infra/laboratorio/elo2_conformance.py do CORE: C1..C4 e M'
+      passed_at: '2026-12-27'
+      contra: PRODUTOR_REAL
+      recibo_repo: LICEU_6.0_CONSTRUTORA_VIRTUAL
+      recibo_commit: 981ac032a30c6a8776112ff02940cc3b89ff454e
+      recibo_path: infra/laboratorio/prova-elo2-evidencia.json
+      recibo_sha256: 078b718fd9e7670ff33becee19f06007a21d5a6bb7288046854d95e3b34770c8
+      fato:
+        event_id: 854b6c02-f41a-589b-8236-bfe2ad3e023d
+        observed_at: '2026-12-24T20:28:10+00:00'
+        sha256: 51f7f164d43f3918e2a3d437ffffb006b80b73f3fae07b6e5f9ce6a075099ab4
+      reconferido_em_ci:
+        run_repo: LICEU_6.0_CONSTRUTORA_VIRTUAL
+        run_id: '52153453209'
+        job_id: '161269526406'
+        run_head: 082f7e9c1736110ebfbcbfb760ee6d0f0a7fc898
+        linha_literal: 'CONFORMANCE ELO 2: PASSOU | kit 0.37.0 | liceu.cefeida.evidence@2.0.0 | conferencias 5 de 5; alteracoes recusadas 13 de 13 | fato 854b6c02-f41a-589b-8236-bfe2ad3e023d, LABORATORIO de 2026-12-24, conteudo SINTETICO: nao conta como substantiva'
+      limite: 'O fato foi publicado em laboratorio em 2026-12-24, com conteudo SINTETICO: nao conta como elo substantivo.
+        O run de CI atesta a conferencia, nao a publicacao. A causa conferida e o envelope que o ARCHIMEDES mandou,
+        gravado na mesma rodada. Este recibo nao promove o evento.'
     posicao_na_cadeia: 2
     contract_lifecycle: DECLARED
   john.recommendation.generated:
