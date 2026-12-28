@@ -51,3 +51,24 @@ jobs:
             https://raw.githubusercontent.com/laverssiera/liceu-genome-manifesto/$SHA/tools/genome_pino_check.py
       - name: O pino vivo concorda com liceu_protocol/VERSION?
         run: python /tmp/genome_pino_check.py --raiz . --fonte liceu_protocol/VERSION
+      # O passo acima confere o NUMERO. O comando do README precisa de uma TAG, e
+      # ninguem olhava: v0.37.1 e v0.37.2 foram mandadas instalar sem existir
+      # (medido em 2026-12-27). A tag nasce depois do merge, por ato do titular;
+      # por isso PR e branch so avisam, e a main reprova ate a tag existir. Cortar a tag
+      # dispara este workflow de novo, no mesmo commit.
+      - name: O pino do README resolve para uma tag, e a tag traz esse kit?
+        run: |
+          PINO=$(grep -oE 'liceu-protocol@v[0-9]+\.[0-9]+\.[0-9]+' README.md | sort -u | cut -d@ -f2 || true)
+          test "$(echo "$PINO" | grep -c .)" = 1 || { echo "o README tem de mandar instalar UM pino; achei: [$PINO]"; exit 1; }
+          REFS=$(git ls-remote --tags origin "refs/tags/$PINO") || { echo "o remoto nao respondeu - sem julgar no escuro"; exit 1; }
+          if [ -z "$REFS" ]; then
+            MSG="$PINO nao existe como tag: pip install com o pino do README falha"
+            case "$GITHUB_REF" in
+              refs/heads/main|refs/tags/*) echo "::error::$MSG"; exit 1 ;;
+              *) echo "::warning::$MSG (corte a tag depois do merge)"; exit 0 ;;
+            esac
+          fi
+          git fetch -q --depth 1 origin "refs/tags/$PINO"
+          KIT=$(git show FETCH_HEAD:liceu_protocol/VERSION | tr -d '\r' | sed -n 's/^conformance_kit=//p')
+          test "v$KIT" = "$PINO" || { echo "::error::a tag $PINO traz o kit $KIT"; exit 1; }
+          echo "$PINO existe e traz o kit $KIT"
