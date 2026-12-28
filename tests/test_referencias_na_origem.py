@@ -199,6 +199,39 @@ class NosCincoElos(Base):
                     self.cli.resolver_referencias, env)
 
 
+class SujeitoAutorizado(Base):
+    """Elo 5: a execucao cita o SUJEITO autorizado, a recomendacao, e nao a autorizacao."""
+
+    def setUp(self):
+        super().setUp()
+        self.fato("aut", AUTORIZACAO)
+        self.fato("rec", RECOMENDACAO)
+
+    def executa(self, ref="rec"):
+        return self.cli.resolver_referencias({
+            "contract_id": "liceu.opera.execution", "contract_version": ativa("liceu.opera.execution"),
+            "event_id": "e", "causation_id": "aut", "scale": "LOCAL",
+            "payload": {"execution_status": "CREATED", "authorized_subject_ref": ref, "authorized_subject_hash": H,
+                        "work_items": [{"work_item_id": "w", "description": "d"}]}})
+
+    def test_a_recomendacao_resolve(self):
+        o = self.executa()
+        self.assertEqual(o.resolvidas["authorized_subject_ref"].producer, "liceu.john")
+        self.assertEqual((sorted(o.resolvidas), o.descobertas), (["authorized_subject_ref", "causation_id"], ()))
+
+    def test_sujeito_inexistente_com_autorizacao_valida(self):
+        self.recusa(sdk.ReferenciaError, "lineage_reference_not_found:authorized_subject_ref:nada", self.executa, "nada")
+
+    def test_a_autorizacao_nao_e_o_sujeito(self):
+        self.recusa(sdk.ReferenciaError, "lineage_reference_mismatch:authorized_subject_ref:aut:"
+                    "found=anchor.authorization.granted@liceu.anchor:"
+                    "expected=john.recommendation.generated@liceu.john", self.executa, "aut")
+
+    def test_produtor_errado(self):
+        self.fato("rec", (RECOMENDACAO[0], "liceu.cefeida"))
+        self.recusa(sdk.ReferenciaError, "lineage_reference_mismatch:authorized_subject_ref:rec", self.executa)
+
+
 class Declaracao(Base):
     """6: declaracao malformada e ERRO, nunca "nada a conferir"."""
 
