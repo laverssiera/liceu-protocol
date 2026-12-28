@@ -12,6 +12,7 @@ from tests.test_verificador_da_cadeia import Base
 ELO1 = "archimedes.planning.state.authoritative"
 ELO3 = "john.recommendation.generated"
 ELO4 = "anchor.authorization.granted"
+ELO5 = "opera.execution.created"
 
 
 class FormaDeResolvableRefs(Base):
@@ -30,8 +31,14 @@ class FormaDeResolvableRefs(Base):
         self.assertEqual(self.erros(), [])
         ok = [m for m, _ in self.itens("R0Q", "OK")]
         self.assertEqual(len(ok), 1)
-        self.assertIn("3 de 5 elos", ok[0])
-        self.assertIn("[1, 3, 4]", ok[0])
+        self.assertIn("4 de 5 elos", ok[0])
+        self.assertIn("[1, 3, 4, 5]", ok[0])
+
+    def test_o_sujeito_do_elo_5_e_o_que_o_elo_4_autoriza(self):
+        # subject_ref do ANCHOR e a recomendacao, que e tambem a causa dele. O OPERA cita o mesmo.
+        self.assertEqual(self.contrato(ELO5)["resolvable_refs"],
+                         [{"path": "authorized_subject_ref",
+                           "must_resolve_to": self.contrato(ELO4)["causation_must_resolve_to"]}])
 
     def test_vazio_nunca_e_tudo_permitido(self):
         for vazio in ([], None, {}, "", 0):

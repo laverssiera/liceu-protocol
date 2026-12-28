@@ -1,6 +1,6 @@
 meta:
   artifact: LICEU_CONTRACT_REGISTRY
-  registry_version: 3.5.0
+  registry_version: 3.6.0
   fase: P2.1
   data: '2026-08-29'
   constitution_version: 1.18.0
@@ -28,6 +28,11 @@ meta:
     por decisao: exigir forcaria preenchimento, e preenchimento sob pressao produz referencia inventada.
     Ausencia honesta e melhor que referencia falsa.'
   indexacao: contract_id -> contract_version -> definicao
+  changelog_3_6_0: 'MINOR do registry (2026-12-28): opera.execution 1.0.0 declara que authorized_subject_ref
+    resolve para john.recommendation.generated / liceu.john. E o mesmo sujeito que anchor.authorization
+    traz em subject_ref; a autorizacao em si ja e a causa. Decisao do titular de 2026-12-28. Nenhum campo
+    ou schema novo. LIMITE: confere que o sujeito existe, com tipo e produtor certos, nao que e o MESMO
+    sujeito da autorizacao citada, nem que o hash autorizado casa.'
   changelog_3_5_0: 'MINOR do registry (2026-12-27): anchor.authorization (1.1.0 e 1.0.0) declara a causa
     john.recommendation.generated / liceu.john, e opera.execution 1.0.0 a causa anchor.authorization.granted
     / liceu.anchor. As duas ja eram authority_invariants, em prosa que o boundary nao aplica. A 1.0.0 do
@@ -1364,6 +1369,11 @@ contracts:
       causation_must_resolve_to:
       - event_type: anchor.authorization.granted
         producer: liceu.anchor
+      resolvable_refs:
+      - path: authorized_subject_ref
+        must_resolve_to:
+        - event_type: john.recommendation.generated
+          producer: liceu.john
       forbidden_envelope_fields:
         decision_id: 'OPERA nao produz decisao propria. Herda decision_id pela cadeia (recommendation
           -> authorization). Emitir decision_id proprio seria criar justificativa estrategica retroativamente.

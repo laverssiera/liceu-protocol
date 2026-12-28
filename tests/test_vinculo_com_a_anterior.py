@@ -66,13 +66,13 @@ class VinculoComAAnterior(Base):
         for fora in (("legal.admissibility.assessed", "liceu.legal"), ("nao.existe", "liceu.john")):
             with self.subTest(fora=fora):
                 self.do_elo(5)[CAUSA] = [alvo(fora)]
-                self.solto(5, fora)
+                self.solto(5, fora, RECOMENDACAO)
 
     def test_lista_de_alvos_vazia_nao_e_vinculo(self):
         for vazio in ([], None):
             with self.subTest(vazio=vazio):
                 self.do_elo(5)[CAUSA] = vazio
-                self.solto(5)
+                self.solto(5, RECOMENDACAO)  # o sujeito autorizado nao e vinculo com a autorizacao
 
     def test_4_a_primeira_posicao_nao_tem_anterior(self):
         c = self.contrato(ESTADO[0])
