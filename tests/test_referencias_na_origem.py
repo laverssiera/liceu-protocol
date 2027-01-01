@@ -54,8 +54,10 @@ class Base(unittest.TestCase):
         self.fato("evid", EVIDENCIA)
         self.cli = sdk.FederationClient(CFG, sdk.ContractResolver(self.registro), conf, self.registro, self.http)
 
-    def fato(self, i, par, scale="REGIONAL", **extra):
-        self.fatos[i] = {"id": i, "event_id": i, "event_type": par[0], "producer": par[1], "scale": scale, **extra}
+    def fato(self, i, par, scale="REGIONAL", linha=None, **extra):
+        """`linha` e a chave de linha do CORE, distinta do event_id por padrao, como la.
+        Iguais, o teste nao distingue qual das duas o SDK aceitou."""
+        self.fatos[i] = {"id": linha or f"linha-{i}", "event_id": i, "event_type": par[0], "producer": par[1], "scale": scale, **extra}
 
     def http(self, metodo, url, body, cfg):
         if metodo == "POST":
@@ -65,7 +67,9 @@ class Base(unittest.TestCase):
         self.gets.append(ref)
         if self.status_get != 200:
             return {"status": self.status_get}
-        return {"status": 200, "body": {"item": self.fatos[ref]}} if ref in self.fatos else {"status": 404}
+        # Acha pelas DUAS chaves, como _resolve_event_identifier no CORE.
+        item = self.fatos.get(ref) or next((f for f in self.fatos.values() if f["id"] == ref), None)
+        return {"status": 200, "body": {"item": item}} if item else {"status": 404}
 
     def publica(self, scale="REGIONAL", causa="estado", **payload):
         return self.cli.publish("liceu.john.recommendation", {**JOHN, **payload}, "art",
@@ -230,6 +234,34 @@ class SujeitoAutorizado(Base):
     def test_produtor_errado(self):
         self.fato("rec", (RECOMENDACAO[0], "liceu.cefeida"))
         self.recusa(sdk.ReferenciaError, "lineage_reference_mismatch:authorized_subject_ref:rec", self.executa)
+
+    def test_chave_de_linha_nao_e_referencia(self):
+        """O CORE devolve o fato certo, e mesmo assim a chave de linha nao o identifica."""
+        self.recusa(sdk.ReadError, "devolveu 'rec' para a referencia 'linha-rec'", self.executa, "linha-rec")
+
+    def test_produtor_errado_recusa_pelas_duas_chaves(self):
+        self.fato("rec", (RECOMENDACAO[0], "liceu.cefeida"))
+        self.recusa(sdk.ReferenciaError, "lineage_reference_mismatch:authorized_subject_ref:rec", self.executa)
+        self.recusa(sdk.ReadError, "linha-rec", self.executa, "linha-rec")
+
+    def test_fato_sem_event_id_nao_ganha_a_referencia_como_identidade(self):
+        for ref in ("rec", "linha-rec"):
+            for vazio in (None, ""):
+                with self.subTest(ref=ref, event_id=vazio):
+                    self.fatos["rec"]["event_id"] = vazio
+                    self.recusa(sdk.ReadError, f"para a referencia '{ref}'", self.executa, ref)
+
+    def test_event_id_resolve_tambem_quando_e_igual_a_chave_de_linha(self):
+        self.fato("rec", RECOMENDACAO, linha="rec")
+        self.assertEqual(self.executa().resolvidas["authorized_subject_ref"].event_id, "rec")
+
+
+class ChaveDeLinha(Base):
+    """A regra e do resolvedor: vale para a causa e para a evidencia, nao so para o elo 5."""
+
+    def test_na_causa_e_na_evidencia(self):
+        self.recusa(sdk.ReadError, "linha-estado", self.publica, causa="linha-estado")
+        self.recusa(sdk.ReadError, "linha-evid", self.publica, evidence_refs=["linha-evid"])
 
 
 class Declaracao(Base):

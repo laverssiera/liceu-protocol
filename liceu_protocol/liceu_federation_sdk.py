@@ -164,7 +164,7 @@ import datetime
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-SDK_VERSION = "0.9.0"
+SDK_VERSION = "0.9.1"
 
 # Variaveis canonicas. Aliases sao PROIBIDOS: ARCHIMEDES aceitava
 # FEDERATION_API_URL / CANONICAL_SERVICE_SECRET, que nenhum outro monolito
@@ -741,9 +741,11 @@ class FederationClient:
             if e.http_status == 404:
                 raise ReferenciaError(path, ref, "nao_encontrada") from None
             raise
-        if ref not in (item.get("event_id"), item.get("id")):
+        # So o event_id e identidade. O CORE acha a linha tambem pela chave dela
+        # (`id`), e aceitar essa chave citaria um fato e gravaria outro na linhagem.
+        if ref != item.get("event_id"):
             raise ReadError(f"o CORE devolveu {item.get('event_id')!r} para a referencia {ref!r}")
-        fato = FatoDeOrigem(event_id=item.get("event_id") or ref, event_type=item.get("event_type"),
+        fato = FatoDeOrigem(event_id=item["event_id"], event_type=item.get("event_type"),
                             producer=item.get("producer"), scale=item.get("scale"),
                             observed_at=item.get("observed_at"))
         if pares is not None and (fato.event_type, fato.producer) not in pares:
